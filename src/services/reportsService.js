@@ -1,10 +1,7 @@
 import db from '../models/index.js';
 import { getLandListWhere } from './landAuthorizationService.js';
 
-const { Farm, FarmHealthReport, FarmApplication, Product, User, Sequelize } =
-  db;
-
-const { Op } = Sequelize;
+const { Farm, Sequelize } = db;
 
 export const MONTH_ABBRS = [
   'Ene',
@@ -21,6 +18,9 @@ export const MONTH_ABBRS = [
   'Dic',
 ];
 
+export const MAX_FARM_OPTIONS = 100;
+
+const MAX_PG_INT = 2147483647;
 const PALETTE = ['#1b4332', '#2d6a4f', '#40916c', '#d97706', '#e11d48'];
 
 const CATEGORY_COLORS = {
@@ -33,6 +33,48 @@ const CATEGORY_COLORS = {
 
 const DONUT_RADIUS = 44;
 const DONUT_CIRCUMFERENCE = Number((2 * Math.PI * DONUT_RADIUS).toFixed(2));
+
+const EMPTY_KPIS = Object.freeze({
+  reportedPlagues: 0,
+  chemicalApplications: 0,
+  criticalAlerts: 0,
+  monitoredFarms: 0,
+  formattedHectares: '0 ha',
+});
+
+const EMPTY_PRODUCT_DISTRIBUTION = Object.freeze({
+  total: 0,
+  conicGradientStyle: 'background: #e2e8f0;',
+  types: [],
+});
+
+const selectRows = async (sql, replacements = {}) =>
+  db.sequelize.query(sql, {
+    replacements,
+    type: Sequelize?.QueryTypes?.SELECT || 'SELECT',
+  });
+
+const parsePositiveFarmId = (rawFarmId) => {
+  if (rawFarmId === null || rawFarmId === undefined || rawFarmId === '') {
+    return null;
+  }
+  const parsed = Number(rawFarmId);
+  if (!Number.isInteger(parsed) || parsed <= 0 || parsed > MAX_PG_INT) {
+    return null;
+  }
+  return parsed;
+};
+
+/**
+ * Resuelve la zona horaria IANA efectiva de la aplicación para alinear
+ * las agrupaciones mensuales de PostgreSQL con JavaScript.
+ */
+export const resolveReportTimeZone = (timeZoneOverride = null) => {
+  if (typeof timeZoneOverride === 'string' && timeZoneOverride.trim()) {
+    return timeZoneOverride.trim();
+  }
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+};
 
 /**
  * Normaliza y sanea los parámetros de consulta de reportes
@@ -55,7 +97,7 @@ export const normalizeReportQuery = (query = {}) => {
       : '';
   const reportType = allowedTypes.includes(rawType) ? rawType : 'general';
 
-  const farmId = query.farmId ? Number(query.farmId) || null : null;
+  const farmId = parsePositiveFarmId(query.farmId);
 
   return { period, format, reportType, farmId };
 };
@@ -128,21 +170,6 @@ export const getCategoryBadgeClass = (category) => {
   return badgeMap[norm] ?? 'bg-slate-100 text-slate-600';
 };
 
-export const getActiveFarmIds = async (user, farmId) => {
-  const farmWhere = getLandListWhere(user, { status: 'active' });
-  if (farmId) {
-    farmWhere.id = farmId;
-  }
-
-  const farms = await Farm.findAll({
-    where: farmWhere,
-    attributes: ['id'],
-    raw: true,
-  });
-
-  return farms.map((f) => f.id);
-};
-
 export const buildFarmScope = (user, farmId) => {
   const farmWhere = getLandListWhere(user, { status: 'active' });
   if (farmId) {
@@ -161,70 +188,150 @@ export const buildFarmScope = (user, farmId) => {
   };
 };
 
-export const calculateKpis = async (dateRange, user, farmId) => {
-  const { startDate, endDate } = dateRange;
-  const { farmWhere } = buildFarmScope(user, farmId);
-  const farmIds = await getActiveFarmIds(user, farmId);
+const buildFarmSqlScope = (user, farmId = null, alias = 'f') => {
+  const conditions = [`${alias}."status" = true`];
+  const replacements = {};
 
-  if (farmIds.length === 0) {
-    return {
-      reportedPlagues: 0,
-      chemicalApplications: 0,
-      criticalAlerts: 0,
-      monitoredFarms: 0,
-      formattedHectares: '0 ha',
-    };
+  if (user?.id) {
+    conditions.push(`${alias}."user_id" = :userId`);
+    replacements.userId = Number(user.id);
   }
 
-  const dateFilter = {
-    farm_id: { [Op.in]: farmIds },
-    createdAt: { [Op.between]: [startDate, endDate] },
-  };
-
-  const criticalFilter = {
-    ...dateFilter,
-    severity: { [Op.in]: ['high', 'critical'] },
-  };
-
-  const [
-    reportedPlagues,
-    chemicalApplications,
-    criticalAlerts,
-    monitoredFarms,
-    totalHectaresSum,
-  ] = await Promise.all([
-    FarmHealthReport.count({ where: dateFilter }),
-    FarmApplication.count({ where: dateFilter }),
-    FarmHealthReport.count({ where: criticalFilter }),
-    Farm.count({ where: farmWhere }),
-    Farm.sum('size_hectares', { where: farmWhere }),
-  ]);
-
-  const hectares = Number(totalHectaresSum) || 0;
-  const formattedHectares = `${hectares.toLocaleString('es-MX', {
-    maximumFractionDigits: 1,
-  })} ha`;
+  if (farmId) {
+    conditions.push(`${alias}."id" = :farmId`);
+    replacements.farmId = Number(farmId);
+  }
 
   return {
-    reportedPlagues,
-    chemicalApplications,
-    criticalAlerts,
-    monitoredFarms,
-    formattedHectares,
+    whereSql: conditions.join(' AND '),
+    replacements,
   };
 };
 
-const buildRecentMonthsSequence = (count = 4, referenceDate = new Date()) => {
+const formatHectaresText = (rawHectares) => {
+  const hectares = Number(rawHectares) || 0;
+  return `${hectares.toLocaleString('es-MX', {
+    maximumFractionDigits: 1,
+  })} ha`;
+};
+
+const fetchFarmKpiStats = async (user, farmId) => {
+  const { whereSql: baseWhereSql, replacements: baseReplacements } =
+    buildFarmSqlScope(user, null, 'f');
+
+  if (farmId) {
+    const rows = await selectRows(
+      `SELECT
+         COUNT(*) FILTER (WHERE f."id" = :farmId)::int AS "monitoredFarms",
+         COALESCE(SUM(f."size_hectares") FILTER (WHERE f."id" = :farmId), 0) AS "totalHectares",
+         COUNT(*)::int AS "totalAccessibleFarms"
+       FROM "Farms" f
+       WHERE ${baseWhereSql}`,
+      { ...baseReplacements, farmId: Number(farmId) },
+    );
+    return rows[0] || {};
+  }
+
+  const rows = await selectRows(
+    `SELECT
+       COUNT(*)::int AS "monitoredFarms",
+       COALESCE(SUM(f."size_hectares"), 0) AS "totalHectares",
+       COUNT(*)::int AS "totalAccessibleFarms"
+     FROM "Farms" f
+     WHERE ${baseWhereSql}`,
+    baseReplacements,
+  );
+  return rows[0] || {};
+};
+
+const fetchHealthKpiStats = async (dateRange, user, farmId) => {
+  const { startDate, endDate } = dateRange;
+  const { whereSql, replacements } = buildFarmSqlScope(user, farmId, 'f');
+
+  const rows = await selectRows(
+    `SELECT
+       COUNT(hr."id")::int AS "reportedPlagues",
+       COUNT(hr."id") FILTER (WHERE hr."severity" IN ('high', 'critical'))::int AS "criticalAlerts"
+     FROM "FarmHealthReports" hr
+     INNER JOIN "Farms" f ON f."id" = hr."farm_id"
+     WHERE ${whereSql}
+       AND hr."createdAt" BETWEEN :startDate AND :endDate`,
+    { ...replacements, startDate, endDate },
+  );
+
+  return rows[0] || {};
+};
+
+const fetchApplicationsCount = async (dateRange, user, farmId) => {
+  const { startDate, endDate } = dateRange;
+  const { whereSql, replacements } = buildFarmSqlScope(user, farmId, 'f');
+
+  const rows = await selectRows(
+    `SELECT COUNT(fa."id")::int AS "chemicalApplications"
+     FROM "FarmApplications" fa
+     INNER JOIN "Farms" f ON f."id" = fa."farm_id"
+     WHERE ${whereSql}
+       AND fa."createdAt" BETWEEN :startDate AND :endDate`,
+    { ...replacements, startDate, endDate },
+  );
+
+  return Number(rows[0]?.chemicalApplications) || 0;
+};
+
+const buildKpisPayload = (farmStats, healthStats, chemicalApplications) => {
+  const monitoredFarms = Number(farmStats?.monitoredFarms) || 0;
+  if (monitoredFarms === 0) {
+    return { ...EMPTY_KPIS };
+  }
+
+  return {
+    reportedPlagues: Number(healthStats?.reportedPlagues) || 0,
+    chemicalApplications: Number(chemicalApplications) || 0,
+    criticalAlerts: Number(healthStats?.criticalAlerts) || 0,
+    monitoredFarms,
+    formattedHectares: formatHectaresText(farmStats?.totalHectares),
+  };
+};
+
+export const calculateKpis = async (dateRange, user, farmId) => {
+  const [farmStats, healthStats, chemicalApplications] = await Promise.all([
+    fetchFarmKpiStats(user, farmId),
+    fetchHealthKpiStats(dateRange, user, farmId),
+    fetchApplicationsCount(dateRange, user, farmId),
+  ]);
+
+  return buildKpisPayload(farmStats, healthStats, chemicalApplications);
+};
+
+const getYearMonthInTimeZone = (date, timeZone) => {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+  }).formatToParts(date);
+  const year = Number(parts.find((p) => p.type === 'year')?.value);
+  const month = Number(parts.find((p) => p.type === 'month')?.value);
+  return { year, monthIndex: month - 1 };
+};
+
+const buildRecentMonthsSequence = (
+  count = 4,
+  referenceDate = new Date(),
+  timeZone = resolveReportTimeZone(),
+) => {
   const list = [];
   const ref = new Date(referenceDate);
+  const { year, monthIndex } = getYearMonthInTimeZone(ref, timeZone);
 
   for (let i = count - 1; i >= 0; i -= 1) {
-    const d = new Date(ref.getFullYear(), ref.getMonth() - i, 1);
+    const d = new Date(Date.UTC(year, monthIndex - i, 1));
+    const y = d.getUTCFullYear();
+    const m = d.getUTCMonth();
     list.push({
-      year: d.getFullYear(),
-      monthIndex: d.getMonth(),
-      label: MONTH_ABBRS[d.getMonth()],
-      key: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`,
+      year: y,
+      monthIndex: m,
+      label: MONTH_ABBRS[m],
+      key: `${y}-${String(m + 1).padStart(2, '0')}`,
       count: 0,
     });
   }
@@ -258,30 +365,34 @@ export const calculateMonthlyApplications = async (
   user,
   farmId,
   referenceDate = new Date(),
+  timeZoneOverride = null,
 ) => {
   const { startDate, endDate } = dateRange;
-  const farmIds = await getActiveFarmIds(user, farmId);
-  const months = buildRecentMonthsSequence(4, referenceDate);
+  const timeZone = resolveReportTimeZone(timeZoneOverride);
+  const months = buildRecentMonthsSequence(4, referenceDate, timeZone);
+  const { whereSql, replacements } = buildFarmSqlScope(user, farmId, 'f');
 
-  if (farmIds.length === 0) {
-    return attachSvgBarMetrics(months, 0);
-  }
-
-  const applications = await FarmApplication.findAll({
-    where: {
-      farm_id: { [Op.in]: farmIds },
-      createdAt: { [Op.between]: [startDate, endDate] },
-    },
-    attributes: ['id', 'applied_at', 'createdAt'],
-    raw: true,
-  });
+  // applied_at es DATE (sin hora); interpretarlo en UTC y luego convertir a :timeZone
+  // replica exactamente new Date('YYYY-MM-DD') en JS local, y COALESCE usa createdAt (timestamptz).
+  const rows = await selectRows(
+    `SELECT
+       TO_CHAR(
+         COALESCE((fa."applied_at"::timestamp AT TIME ZONE 'UTC'), fa."createdAt") AT TIME ZONE :timeZone,
+         'YYYY-MM'
+       ) AS "monthKey",
+       COUNT(fa."id")::int AS "count"
+     FROM "FarmApplications" fa
+     INNER JOIN "Farms" f ON f."id" = fa."farm_id"
+     WHERE ${whereSql}
+       AND fa."createdAt" BETWEEN :startDate AND :endDate
+     GROUP BY 1`,
+    { ...replacements, startDate, endDate, timeZone },
+  );
 
   const countByMonth = new Map();
-  for (const app of applications) {
-    const date = new Date(app.applied_at || app.createdAt);
-    if (!Number.isNaN(date.getTime())) {
-      const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
-      countByMonth.set(key, (countByMonth.get(key) || 0) + 1);
+  for (const row of rows || []) {
+    if (row.monthKey) {
+      countByMonth.set(row.monthKey, Number(row.count) || 0);
     }
   }
 
@@ -292,17 +403,6 @@ export const calculateMonthlyApplications = async (
   }
 
   return attachSvgBarMetrics(months, maxCount);
-};
-
-const normalizeCategory = (category) => {
-  const val = (category || '').toLowerCase().trim();
-  if (val.includes('herbicida')) return 'Herbicidas';
-  if (val.includes('insecticida')) return 'Insecticidas';
-  if (val.includes('fungicida')) return 'Fungicidas';
-  if (val.includes('fertilizante') || val.includes('abono')) {
-    return 'Fertilizantes';
-  }
-  return 'Otros';
 };
 
 const buildDonutSegments = (counts, total) => {
@@ -340,48 +440,48 @@ const buildDonutSegments = (counts, total) => {
 
 export const calculateProductDistribution = async (dateRange, user, farmId) => {
   const { startDate, endDate } = dateRange;
-  const farmIds = await getActiveFarmIds(user, farmId);
+  const { whereSql, replacements } = buildFarmSqlScope(user, farmId, 'f');
 
-  if (farmIds.length === 0) {
-    return {
-      total: 0,
-      conicGradientStyle: 'background: #e2e8f0;',
-      types: [],
-    };
-  }
+  const rows = await selectRows(
+    `SELECT
+       CASE
+         WHEN LOWER(TRIM(COALESCE(p."category", ''))) LIKE '%herbicida%' THEN 'Herbicidas'
+         WHEN LOWER(TRIM(COALESCE(p."category", ''))) LIKE '%insecticida%' THEN 'Insecticidas'
+         WHEN LOWER(TRIM(COALESCE(p."category", ''))) LIKE '%fungicida%' THEN 'Fungicidas'
+         WHEN LOWER(TRIM(COALESCE(p."category", ''))) LIKE '%fertilizante%'
+           OR LOWER(TRIM(COALESCE(p."category", ''))) LIKE '%abono%' THEN 'Fertilizantes'
+         ELSE 'Otros'
+       END AS "categoryName",
+       COUNT(fa."id")::int AS "count"
+     FROM "FarmApplications" fa
+     INNER JOIN "Farms" f ON f."id" = fa."farm_id"
+     LEFT JOIN "Products" p ON p."id" = fa."product_id"
+     WHERE ${whereSql}
+       AND fa."createdAt" BETWEEN :startDate AND :endDate
+     GROUP BY 1
+     ORDER BY "count" DESC, "categoryName" ASC`,
+    { ...replacements, startDate, endDate },
+  );
 
-  const apps = await FarmApplication.findAll({
-    where: {
-      farm_id: { [Op.in]: farmIds },
-      createdAt: { [Op.between]: [startDate, endDate] },
-    },
-    include: [
-      {
-        model: Product,
-        as: 'product',
-        attributes: ['id', 'name', 'category'],
-        required: false,
-      },
-    ],
-  });
-
-  if (!apps || apps.length === 0) {
-    return {
-      total: 0,
-      conicGradientStyle: 'background: #e2e8f0;',
-      types: [],
-    };
+  if (!rows || rows.length === 0) {
+    return { ...EMPTY_PRODUCT_DISTRIBUTION, types: [] };
   }
 
   const counts = new Map();
-  for (const item of apps) {
-    const cat = normalizeCategory(item.product?.category);
-    counts.set(cat, (counts.get(cat) || 0) + 1);
+  let total = 0;
+  for (const row of rows) {
+    const count = Number(row.count) || 0;
+    if (count > 0) {
+      counts.set(row.categoryName, count);
+      total += count;
+    }
   }
 
-  const total = apps.length;
-  const { types, gradientStops } = buildDonutSegments(counts, total);
+  if (total === 0) {
+    return { ...EMPTY_PRODUCT_DISTRIBUTION, types: [] };
+  }
 
+  const { types, gradientStops } = buildDonutSegments(counts, total);
   return {
     total,
     conicGradientStyle: `background: conic-gradient(${gradientStops.join(', ')});`,
@@ -391,24 +491,21 @@ export const calculateProductDistribution = async (dateRange, user, farmId) => {
 
 export const calculateTopPlagues = async (dateRange, user, farmId) => {
   const { startDate, endDate } = dateRange;
-  const farmIds = await getActiveFarmIds(user, farmId);
+  const { whereSql, replacements } = buildFarmSqlScope(user, farmId, 'f');
 
-  if (farmIds.length === 0) return [];
-
-  const reports = await FarmHealthReport.findAll({
-    attributes: [
-      'plague_name',
-      [Sequelize.fn('COUNT', Sequelize.col('id')), 'count'],
-    ],
-    where: {
-      farm_id: { [Op.in]: farmIds },
-      createdAt: { [Op.between]: [startDate, endDate] },
-    },
-    group: ['plague_name'],
-    order: [[Sequelize.literal('"count"'), 'DESC']],
-    limit: 5,
-    raw: true,
-  });
+  const reports = await selectRows(
+    `SELECT
+       hr."plague_name",
+       COUNT(hr."id")::int AS "count"
+     FROM "FarmHealthReports" hr
+     INNER JOIN "Farms" f ON f."id" = hr."farm_id"
+     WHERE ${whereSql}
+       AND hr."createdAt" BETWEEN :startDate AND :endDate
+     GROUP BY hr."plague_name"
+     ORDER BY "count" DESC, hr."plague_name" ASC
+     LIMIT 5`,
+    { ...replacements, startDate, endDate },
+  );
 
   if (!reports || reports.length === 0) {
     return [];
@@ -455,38 +552,65 @@ const getAlertBadgeInfo = (count) => {
 
 export const calculateActiveFarms = async (dateRange, user, farmId) => {
   const { startDate, endDate } = dateRange;
-  const { farmWhere } = buildFarmScope(user, farmId);
+  const { whereSql, replacements } = buildFarmSqlScope(user, farmId, 'f');
 
-  const farms = await Farm.findAll({
-    where: farmWhere,
-    attributes: ['id', 'name', 'municipality', 'size_hectares'],
-    limit: 10,
-  });
+  // Top 4 real global sobre todos los predios activos del usuario, evitando
+  // escanear todos los predios cuando hay miles y completando hasta 4 si hay <4 con alertas.
+  const rows = await selectRows(
+    `WITH alert_counts AS (
+       SELECT
+         hr."farm_id",
+         f."createdAt" AS "farm_created_at",
+         COUNT(hr."id")::int AS "alertsCount"
+       FROM "FarmHealthReports" hr
+       INNER JOIN "Farms" f ON f."id" = hr."farm_id"
+       WHERE ${whereSql}
+         AND hr."severity" IN ('high', 'critical')
+         AND hr."createdAt" BETWEEN :startDate AND :endDate
+       GROUP BY hr."farm_id", f."createdAt"
+       ORDER BY "alertsCount" DESC, f."createdAt" DESC, hr."farm_id" DESC
+       LIMIT 4
+     ),
+     top_with_alerts AS (
+       SELECT
+         f."id",
+         f."name",
+         f."municipality",
+         f."size_hectares",
+         f."createdAt" AS "farm_created_at",
+         ac."alertsCount"
+       FROM alert_counts ac
+       INNER JOIN "Farms" f ON f."id" = ac."farm_id"
+     ),
+     fallback_farms AS (
+       SELECT
+         f."id",
+         f."name",
+         f."municipality",
+         f."size_hectares",
+         f."createdAt" AS "farm_created_at",
+         0::int AS "alertsCount"
+       FROM "Farms" f
+       WHERE ${whereSql}
+         AND NOT EXISTS (
+           SELECT 1 FROM alert_counts ac WHERE ac."farm_id" = f."id"
+         )
+       ORDER BY f."createdAt" DESC, f."id" DESC
+       LIMIT 4
+     )
+     SELECT "id", "name", "municipality", "size_hectares", "alertsCount"
+     FROM (
+       SELECT * FROM top_with_alerts
+       UNION ALL
+       SELECT * FROM fallback_farms
+     ) combined
+     ORDER BY "alertsCount" DESC, "farm_created_at" DESC, "id" DESC
+     LIMIT 4`,
+    { ...replacements, startDate, endDate },
+  );
 
-  if (!farms || farms.length === 0) return [];
-
-  const farmIds = farms.map((f) => f.id);
-  const alertsByFarm = await FarmHealthReport.findAll({
-    attributes: [
-      'farm_id',
-      [Sequelize.fn('COUNT', Sequelize.col('id')), 'alertsCount'],
-    ],
-    where: {
-      farm_id: { [Op.in]: farmIds },
-      severity: { [Op.in]: ['high', 'critical'] },
-      createdAt: { [Op.between]: [startDate, endDate] },
-    },
-    group: ['farm_id'],
-    raw: true,
-  });
-
-  const alertsMap = new Map();
-  for (const item of alertsByFarm) {
-    alertsMap.set(item.farm_id, Number(item.alertsCount) || 0);
-  }
-
-  const enriched = farms.map((f) => {
-    const alertsCount = alertsMap.get(f.id) || 0;
+  return (rows || []).map((f) => {
+    const alertsCount = Number(f.alertsCount) || 0;
     const badge = getAlertBadgeInfo(alertsCount);
     return {
       id: f.id,
@@ -498,8 +622,6 @@ export const calculateActiveFarms = async (dateRange, user, farmId) => {
       alertBadgeText: badge.badgeText,
     };
   });
-
-  return enriched.sort((a, b) => b.alertsCount - a.alertsCount).slice(0, 4);
 };
 
 const extractFarmMeta = (farm) => {
@@ -552,43 +674,74 @@ const formatApplicationItem = (item) => {
   };
 };
 
+const mapApplicationSqlRow = (row) =>
+  formatApplicationItem({
+    ...row,
+    farm: {
+      name: row.farm_name,
+      municipality: row.farm_municipality,
+      size_hectares: row.farm_size_hectares,
+    },
+    product:
+      row.product_catalog_name || row.product_category
+        ? {
+            name: row.product_catalog_name,
+            category: row.product_category,
+          }
+        : null,
+    createdBy: row.technician_full_name
+      ? { full_name: row.technician_full_name }
+      : null,
+  });
+
+const queryApplications = async (dateRange, user, farmId, limit = null) => {
+  const { startDate, endDate } = dateRange;
+  const { whereSql, replacements } = buildFarmSqlScope(user, farmId, 'f');
+  const limitClause = limit ? 'LIMIT :limit' : '';
+
+  const rows = await selectRows(
+    `SELECT
+       fa."id",
+       TO_CHAR(fa."applied_at", 'YYYY-MM-DD') AS "applied_at",
+       fa."createdAt",
+       fa."product_name",
+       fa."active_ingredient",
+       fa."dose_value",
+       fa."dose_unit",
+       f."name" AS "farm_name",
+       f."municipality" AS "farm_municipality",
+       f."size_hectares" AS "farm_size_hectares",
+       p."name" AS "product_catalog_name",
+       p."category" AS "product_category",
+       u."full_name" AS "technician_full_name"
+     FROM "FarmApplications" fa
+     INNER JOIN "Farms" f ON f."id" = fa."farm_id"
+     LEFT JOIN "Products" p ON p."id" = fa."product_id"
+     LEFT JOIN "Users" u ON u."id" = fa."created_by_user_id"
+     WHERE ${whereSql}
+       AND fa."createdAt" BETWEEN :startDate AND :endDate
+     ORDER BY fa."applied_at" DESC, fa."id" DESC
+     ${limitClause}`,
+    {
+      ...replacements,
+      startDate,
+      endDate,
+      ...(limit ? { limit: Number(limit) } : {}),
+    },
+  );
+
+  return (rows || []).map(mapApplicationSqlRow);
+};
+
 export const fetchLatestApplications = async (
   dateRange,
   user,
   farmId,
   limit = 10,
-) => {
-  const { startDate, endDate } = dateRange;
-  const { includeFarm } = buildFarmScope(user, farmId);
+) => queryApplications(dateRange, user, farmId, limit);
 
-  const rows = await FarmApplication.findAll({
-    where: {
-      createdAt: { [Op.between]: [startDate, endDate] },
-    },
-    include: [
-      includeFarm,
-      {
-        model: Product,
-        as: 'product',
-        attributes: ['id', 'name', 'category'],
-        required: false,
-      },
-      {
-        model: User,
-        as: 'createdBy',
-        attributes: ['id', 'full_name', 'email'],
-        required: false,
-      },
-    ],
-    order: [
-      ['applied_at', 'DESC'],
-      ['id', 'DESC'],
-    ],
-    limit,
-  });
-
-  return rows.map(formatApplicationItem);
-};
+export const fetchApplicationsForExport = async (dateRange, user, farmId) =>
+  queryApplications(dateRange, user, farmId, null);
 
 const getHealthMeta = (raw) => ({
   date: formatDisplayDate(raw.observed_at || raw.createdAt),
@@ -613,72 +766,144 @@ const formatHealthReportItem = (item) => {
 
 export const fetchHealthReportsForExport = async (dateRange, user, farmId) => {
   const { startDate, endDate } = dateRange;
-  const { includeFarm } = buildFarmScope(user, farmId);
+  const { whereSql, replacements } = buildFarmSqlScope(user, farmId, 'f');
 
-  const rows = await FarmHealthReport.findAll({
-    where: {
-      createdAt: { [Op.between]: [startDate, endDate] },
-    },
-    include: [
-      includeFarm,
-      {
-        model: User,
-        as: 'createdBy',
-        attributes: ['id', 'full_name'],
-        required: false,
-      },
-    ],
-    order: [
-      ['observed_at', 'DESC'],
-      ['id', 'DESC'],
-    ],
-  });
+  const rows = await selectRows(
+    `SELECT
+       hr."id",
+       TO_CHAR(hr."observed_at", 'YYYY-MM-DD') AS "observed_at",
+       hr."createdAt",
+       hr."plague_name",
+       hr."severity",
+       hr."status",
+       hr."description",
+       f."name" AS "farm_name",
+       u."full_name" AS "technician_full_name"
+     FROM "FarmHealthReports" hr
+     INNER JOIN "Farms" f ON f."id" = hr."farm_id"
+     LEFT JOIN "Users" u ON u."id" = hr."created_by_user_id"
+     WHERE ${whereSql}
+       AND hr."createdAt" BETWEEN :startDate AND :endDate
+     ORDER BY hr."observed_at" DESC, hr."id" DESC`,
+    { ...replacements, startDate, endDate },
+  );
 
-  return rows.map(formatHealthReportItem);
+  return (rows || []).map((row) =>
+    formatHealthReportItem({
+      ...row,
+      farm: { name: row.farm_name },
+      createdBy: row.technician_full_name
+        ? { full_name: row.technician_full_name }
+        : null,
+    }),
+  );
 };
 
-const fetchAccessibleFarmOptions = async (user, selectedFarmId) => {
-  const farmWhere = getLandListWhere(user, { status: 'active' });
-  const farms = await Farm.findAll({
-    where: farmWhere,
-    attributes: ['id', 'name', 'municipality'],
-    raw: true,
-  });
+export const fetchAccessibleFarmOptions = async (
+  user,
+  selectedFarmId = null,
+  { maxOptions = MAX_FARM_OPTIONS } = {},
+) => {
+  const { whereSql, replacements } = buildFarmSqlScope(user, null, 'f');
+  const farms = await selectRows(
+    `SELECT f."id", f."name", f."municipality"
+     FROM "Farms" f
+     WHERE ${whereSql}
+     ORDER BY f."createdAt" DESC, f."id" DESC
+     LIMIT :limit`,
+    { ...replacements, limit: maxOptions },
+  );
 
-  return (farms || []).map((farm) => ({
+  let finalFarms = Array.isArray(farms) ? [...farms] : [];
+  const normalizedSelectedId = parsePositiveFarmId(selectedFarmId);
+
+  if (
+    normalizedSelectedId &&
+    !finalFarms.some((farm) => Number(farm.id) === normalizedSelectedId)
+  ) {
+    const { whereSql: selectedWhere, replacements: selectedRepl } =
+      buildFarmSqlScope(user, normalizedSelectedId, 'f');
+    const selectedRows = await selectRows(
+      `SELECT f."id", f."name", f."municipality"
+       FROM "Farms" f
+       WHERE ${selectedWhere}
+       LIMIT 1`,
+      selectedRepl,
+    );
+    const selectedFarm = selectedRows?.[0];
+
+    if (selectedFarm) {
+      finalFarms = [
+        selectedFarm,
+        ...finalFarms.slice(0, Math.max(0, maxOptions - 1)),
+      ];
+    }
+  }
+
+  return finalFarms.map((farm) => ({
     id: farm.id,
     name: farm.name,
     municipality: farm.municipality || '',
-    selected: Number(farm.id) === Number(selectedFarmId),
+    selected: Number(farm.id) === normalizedSelectedId,
   }));
 };
 
-export const getOperationalReportsData = async (user, query = {}) => {
+const buildFarmSelectorMeta = (farmStats, farmOptions) => {
+  const totalCount = Number(farmStats?.totalAccessibleFarms) || 0;
+  const shownCount = farmOptions.length;
+  return {
+    totalCount,
+    shownCount,
+    maxOptions: MAX_FARM_OPTIONS,
+    isTruncated: totalCount > MAX_FARM_OPTIONS,
+  };
+};
+
+export const getOperationalReportsData = async (
+  user,
+  query = {},
+  {
+    includeFarmOptions = true,
+    referenceDate = new Date(),
+    timeZone = null,
+  } = {},
+) => {
   const normalizedQuery = normalizeReportQuery(query);
-  const dateRange = getPeriodDateRange(normalizedQuery.period);
+  const dateRange = getPeriodDateRange(normalizedQuery.period, referenceDate);
 
   const [
-    kpis,
-    monthlyApplications,
+    farmStats,
+    healthStats,
     productDistribution,
+    monthlyApplications,
     topPlagues,
     activeFarms,
     latestApplications,
     farmOptions,
   ] = await Promise.all([
-    calculateKpis(dateRange, user, normalizedQuery.farmId),
+    fetchFarmKpiStats(user, normalizedQuery.farmId),
+    fetchHealthKpiStats(dateRange, user, normalizedQuery.farmId),
+    calculateProductDistribution(dateRange, user, normalizedQuery.farmId),
     calculateMonthlyApplications(
       dateRange,
       user,
       normalizedQuery.farmId,
-      new Date(),
+      referenceDate,
+      timeZone,
     ),
-    calculateProductDistribution(dateRange, user, normalizedQuery.farmId),
     calculateTopPlagues(dateRange, user, normalizedQuery.farmId),
     calculateActiveFarms(dateRange, user, normalizedQuery.farmId),
     fetchLatestApplications(dateRange, user, normalizedQuery.farmId, 10),
-    fetchAccessibleFarmOptions(user, normalizedQuery.farmId),
+    includeFarmOptions
+      ? fetchAccessibleFarmOptions(user, normalizedQuery.farmId)
+      : Promise.resolve([]),
   ]);
+
+  const kpis = buildKpisPayload(
+    farmStats,
+    healthStats,
+    productDistribution.total,
+  );
 
   return {
     query: normalizedQuery,
@@ -688,6 +913,7 @@ export const getOperationalReportsData = async (user, query = {}) => {
     topPlagues,
     activeFarms,
     farmOptions,
+    farmSelectorMeta: buildFarmSelectorMeta(farmStats, farmOptions),
     latestApplications,
     hasApplications: latestApplications.length > 0,
     hasPlagues: topPlagues.length > 0,
@@ -747,25 +973,39 @@ const buildApplicationsCsvRows = (applications) => {
   return [header, ...rows];
 };
 
-const resolveCsvTableRows = async (reportType, data, user) => {
+const resolveCsvTableRows = async (reportType, data, user, query = null) => {
+  const resolvedQuery = query || data?.query || {};
+  const dateRange = getPeriodDateRange(resolvedQuery.period);
+
   if (reportType === 'health') {
     const healthRows = await fetchHealthReportsForExport(
-      getPeriodDateRange(data.query.period),
+      dateRange,
       user,
-      data.query.farmId,
+      resolvedQuery.farmId,
     );
     return buildHealthCsvRows(healthRows);
   }
-  return buildApplicationsCsvRows(data.latestApplications);
+
+  if (!query && Array.isArray(data?.latestApplications)) {
+    return buildApplicationsCsvRows(data.latestApplications);
+  }
+
+  const applicationRows = await fetchApplicationsForExport(
+    dateRange,
+    user,
+    resolvedQuery.farmId,
+  );
+  return buildApplicationsCsvRows(applicationRows);
 };
 
 export const generateOperationalReportCsv = async ({
   reportType,
   data,
   user,
+  query = null,
 }) => {
   const UTF8_BOM = '\uFEFF';
-  const tableRows = await resolveCsvTableRows(reportType, data, user);
+  const tableRows = await resolveCsvTableRows(reportType, data, user, query);
 
   const csvBody = tableRows
     .map((row) => row.map(escapeCsv).join(','))

@@ -67,6 +67,16 @@
           {{/each}}
         </select>
       </div>
+
+      {{#if farmSelectorMeta.isTruncated}}
+      <span
+        id="reports-farm-limit-hint"
+        class="inline-flex items-center gap-1 rounded-lg border border-slate-200/80 bg-slate-50 px-2.5 py-1 font-['Geist_Mono'] text-[10px] font-medium text-slate-500"
+        title="Se muestran los {{farmSelectorMeta.shownCount}} predios activos más recientes de un total de {{farmSelectorMeta.totalCount}}"
+      >
+        Mostrando {{farmSelectorMeta.shownCount}} de {{farmSelectorMeta.totalCount}} predios recientes
+      </span>
+      {{/if}}
     </div>
 
     <div class="flex flex-wrap items-center gap-2">
