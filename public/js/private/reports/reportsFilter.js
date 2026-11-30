@@ -51,14 +51,24 @@ const syncExportLinks = (params) => {
     ?.setAttribute('href', pdfHref);
 };
 
+let activeFetchController = null;
+
 const refreshReportsAsync = async () => {
   const region = document.getElementById('reports-analytics-region');
   const params = buildCurrentReportParams();
   const targetUrl = `/private/reports?${params.toString()}`;
 
+  if (activeFetchController) {
+    activeFetchController.abort();
+  }
+  const controller = new AbortController();
+  activeFetchController = controller;
+
   setRegionLoading(region, true, 'Calculando analítica fitosanitaria...');
   try {
-    const result = await fetchHtmlDocument(targetUrl);
+    const result = await fetchHtmlDocument(targetUrl, {
+      signal: controller.signal,
+    });
     if (!result.ok) {
       if (!result.aborted) {
         showAsyncToast(result.errorMessage, 'error');
@@ -70,7 +80,10 @@ const refreshReportsAsync = async () => {
     window.history.replaceState({}, '', targetUrl);
     syncExportLinks(params);
   } finally {
-    setRegionLoading(region, false);
+    if (activeFetchController === controller) {
+      activeFetchController = null;
+      setRegionLoading(region, false);
+    }
   }
 };
 
