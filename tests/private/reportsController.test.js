@@ -9,9 +9,15 @@ const mockDb = {
       between: Symbol('between'),
       in: Symbol('in'),
     },
+    QueryTypes: {
+      SELECT: 'SELECT',
+    },
     fn: jest.fn((name, arg) => ({ fn: name, arg })),
     col: jest.fn((name) => ({ col: name })),
     literal: jest.fn((expr) => ({ literal: expr })),
+  },
+  sequelize: {
+    query: jest.fn(),
   },
   Farm: {
     count: jest.fn(),
@@ -38,16 +44,122 @@ jest.unstable_mockModule('../../src/models/index.js', () => ({
 }));
 
 const {
+  MAX_FARM_OPTIONS,
   normalizeReportQuery,
   getPeriodDateRange,
   formatDisplayDate,
   getTechnicianInitials,
   getCategoryBadgeClass,
+  fetchAccessibleFarmOptions,
+  fetchLatestApplications,
   generateOperationalReportCsv,
 } = await import('../../src/services/reportsService.js');
 
 const { reportsPrivate } =
   await import('../../src/controllers/private/reportsController.js');
+
+const createMockRes = () => ({
+  render: jest.fn(),
+  status: jest.fn().mockReturnThis(),
+  setHeader: jest.fn(),
+  send: jest.fn(),
+});
+
+const defaultSqlMatchRules = (overrides) => [
+  {
+    test: (sql) => sql.includes('AS "monitoredFarms"'),
+    result: () =>
+      overrides.farmStats ?? [
+        {
+          monitoredFarms: 12,
+          totalHectares: '540.5',
+          totalAccessibleFarms: 12,
+        },
+      ],
+  },
+  {
+    test: (sql) => sql.includes('AS "reportedPlagues"'),
+    result: () =>
+      overrides.healthStats ?? [{ reportedPlagues: 45, criticalAlerts: 3 }],
+  },
+  {
+    test: (sql) => sql.includes('AS "categoryName"'),
+    result: () =>
+      overrides.productDistribution ?? [
+        { categoryName: 'Herbicidas', count: 18 },
+        { categoryName: 'Insecticidas', count: 10 },
+      ],
+  },
+  {
+    test: (sql) => sql.includes('AS "monthKey"'),
+    result: () => overrides.monthly ?? [],
+  },
+  {
+    test: (sql) =>
+      sql.includes('AS "count"') && sql.includes('hr."plague_name"'),
+    result: () =>
+      overrides.topPlagues ?? [{ plague_name: 'Gusano Cogollero', count: 18 }],
+  },
+  {
+    test: (sql) => sql.includes('WITH alert_counts AS'),
+    result: () =>
+      overrides.activeFarms ?? [
+        {
+          id: 1,
+          name: 'La Esperanza',
+          municipality: 'Culiacán',
+          size_hectares: '120',
+          alertsCount: 3,
+        },
+      ],
+  },
+  {
+    test: (sql) => sql.includes('FROM "FarmApplications" fa'),
+    result: () =>
+      overrides.applications ?? [
+        {
+          id: 1,
+          applied_at: '2026-04-14',
+          createdAt: new Date('2026-04-14T12:00:00Z'),
+          product_name: 'Roundup',
+          active_ingredient: 'Glifosato',
+          dose_value: '2.5',
+          dose_unit: 'L/ha',
+          farm_name: 'La Esperanza',
+          farm_municipality: 'Culiacán',
+          farm_size_hectares: '120',
+          product_catalog_name: 'Roundup',
+          product_category: 'Herbicida',
+          technician_full_name: 'Carlos Ruiz',
+        },
+      ],
+  },
+  {
+    test: (sql) => sql.includes('FROM "FarmHealthReports" hr'),
+    result: () => overrides.healthExport ?? [],
+  },
+  {
+    test: (sql, options) =>
+      sql.includes('FROM "Farms" f') && Boolean(options.replacements?.limit),
+    result: () =>
+      overrides.farmOptions ?? [
+        { id: 1, name: 'La Esperanza', municipality: 'Culiacán' },
+      ],
+  },
+  {
+    test: (sql, options) =>
+      sql.includes('FROM "Farms" f') && Boolean(options.replacements?.farmId),
+    result: () => overrides.selectedFarm ?? [],
+  },
+];
+
+const buildSqlRouter = (overrides = {}) => {
+  const rules = defaultSqlMatchRules(overrides);
+  return jest.fn(async (sql, options = {}) => {
+    const matched = rules.find((r) => r.test(sql, options));
+    return matched ? matched.result() : [];
+  });
+};
 
 describe('módulo privado de reportes y estadísticas operativas', () => {
   beforeEach(() => {
@@ -63,7 +175,7 @@ describe('módulo privado de reportes y estadísticas operativas', () => {
       expect(q.farmId).toBeNull();
     });
 
-    it('acepta períodos válidos, formatos permitidos y castea farmId', () => {
+    it('acepta períodos válidos, formatos permitidos y sanea farmId entero positivo', () => {
       const q = normalizeReportQuery({
         period: 'TRIMESTRAL',
         format: 'CSV',
@@ -74,6 +186,12 @@ describe('módulo privado de reportes y estadísticas operativas', () => {
       expect(q.format).toBe('csv');
       expect(q.reportType).toBe('health');
       expect(q.farmId).toBe(12);
+
+      expect(normalizeReportQuery({ farmId: '-5' }).farmId).toBeNull();
+      expect(normalizeReportQuery({ farmId: '1.5' }).farmId).toBeNull();
+      expect(
+        normalizeReportQuery({ farmId: '999999999999999' }).farmId,
+      ).toBeNull();
     });
 
     it('calcula rangos de fechas correctos para períodos mensual, trimestral y anual', () => {
@@ -109,7 +227,7 @@ describe('módulo privado de reportes y estadísticas operativas', () => {
       expect(getCategoryBadgeClass('Biológico')).toContain('text-slate-600');
     });
 
-    it('genera archivo CSV con encabezados y BOM UTF-8', async () => {
+    it('genera archivo CSV con encabezados y BOM UTF-8 usando datos precalculados', async () => {
       const sampleData = {
         query: { period: 'mensual', farmId: null },
         latestApplications: [
@@ -135,81 +253,85 @@ describe('módulo privado de reportes y estadísticas operativas', () => {
       expect(csv).toContain('Fecha Aplicación');
       expect(csv).toContain('"Roundup Max"');
       expect(csv).toContain('"Glifosato"');
+      expect(mockDb.sequelize.query).not.toHaveBeenCalled();
+    });
+
+    it('limita farmOptions a MAX_FARM_OPTIONS=100 e incluye el farmId seleccionado fuera del top 100', async () => {
+      const top100 = Array.from({ length: MAX_FARM_OPTIONS }, (_, idx) => ({
+        id: 2000 - idx,
+        name: `Predio ${2000 - idx}`,
+        municipality: 'Celaya',
+      }));
+
+      mockDb.sequelize.query
+        .mockResolvedValueOnce(top100)
+        .mockResolvedValueOnce([
+          { id: 42, name: 'Predio Antiguo 42', municipality: 'Uruapan' },
+        ]);
+
+      const options = await fetchAccessibleFarmOptions(
+        { id: 1, role: 'admin' },
+        42,
+      );
+
+      expect(options).toHaveLength(MAX_FARM_OPTIONS);
+      expect(options[0]).toEqual({
+        id: 42,
+        name: 'Predio Antiguo 42',
+        municipality: 'Uruapan',
+        selected: true,
+      });
+      expect(options.filter((o) => o.selected)).toHaveLength(1);
+    });
+
+    it('formatea aplicaciones con applied_at: null y product_id: null usando createdAt y categoría fallback', async () => {
+      const createdAt = new Date(2026, 3, 18, 12, 0, 0);
+      mockDb.sequelize.query.mockResolvedValueOnce([
+        {
+          id: 77,
+          applied_at: null,
+          createdAt,
+          product_name: 'Bioestimulante Local',
+          active_ingredient: null,
+          dose_value: '1.5',
+          dose_unit: 'L/ha',
+          farm_name: 'Parcela Norte',
+          farm_municipality: 'Celaya',
+          farm_size_hectares: '25',
+          product_catalog_name: null,
+          product_category: null,
+          technician_full_name: null,
+        },
+      ]);
+
+      const rows = await fetchLatestApplications(
+        getPeriodDateRange('mensual', createdAt),
+        { id: 1, role: 'admin' },
+        null,
+        10,
+      );
+
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        id: 77,
+        formattedDate: '18 Abr 2026',
+        productName: 'Bioestimulante Local',
+        category: 'Químico',
+        activeIngredient: 'No especificado',
+        technicianName: 'Técnico de campo',
+      });
     });
   });
 
   describe('controlador reportsPrivate', () => {
-    it('renderiza la vista de reportes con métricas consultadas de la base de datos', async () => {
-      // Mock de IDs de predios activos para getActiveFarmIds
-      mockDb.Farm.findAll.mockResolvedValue([
-        {
-          id: 1,
-          name: 'La Esperanza',
-          municipality: 'Culiacán',
-          size_hectares: 120,
-        },
-      ]);
-
-      mockDb.FarmHealthReport.count
-        .mockResolvedValueOnce(45) // reportedPlagues
-        .mockResolvedValueOnce(3); // criticalAlerts
-
-      mockDb.FarmApplication.count.mockResolvedValueOnce(28); // chemicalApplications
-      mockDb.Farm.count.mockResolvedValueOnce(12); // monitoredFarms
-      mockDb.Farm.sum.mockResolvedValueOnce(540.5); // hectares
-
-      mockDb.FarmApplication.findAll.mockImplementation(
-        ({ attributes, include }) => {
-          if (attributes && attributes.includes('applied_at')) {
-            return Promise.resolve([
-              { applied_at: '2026-04-10', createdAt: new Date() },
-              { applied_at: '2026-04-12', createdAt: new Date() },
-            ]);
-          }
-          if (include && include.some((inc) => inc.as === 'farm')) {
-            return Promise.resolve([
-              {
-                id: 1,
-                applied_at: '2026-04-14',
-                dose_value: 2.5,
-                dose_unit: 'L/ha',
-                farm: {
-                  name: 'La Esperanza',
-                  municipality: 'Culiacán',
-                  size_hectares: 120,
-                },
-                product: { name: 'Roundup', category: 'Herbicida' },
-                createdBy: { full_name: 'Carlos Ruiz' },
-                toJSON() {
-                  return this;
-                },
-              },
-            ]);
-          }
-          return Promise.resolve([
-            { product: { category: 'Herbicida' } },
-            { product: { category: 'Insecticida' } },
-          ]);
-        },
-      );
-
-      // top plagues
-      mockDb.FarmHealthReport.findAll
-        .mockResolvedValueOnce([{ plague_name: 'Gusano Cogollero', count: 18 }])
-        // active farms alerts count
-        .mockResolvedValueOnce([{ farm_id: 1, alertsCount: 3 }]);
+    it('renderiza la vista de reportes con métricas consolidadas en SQL sin listas IN gigantes', async () => {
+      mockDb.sequelize.query.mockImplementation(buildSqlRouter());
 
       const req = {
         session: { user: { id: 1, role: 'admin' } },
         query: { period: 'mensual' },
       };
-
-      const res = {
-        render: jest.fn(),
-        status: jest.fn().mockReturnThis(),
-        setHeader: jest.fn(),
-        send: jest.fn(),
-      };
+      const res = createMockRes();
 
       await reportsPrivate(req, res);
 
@@ -223,31 +345,52 @@ describe('módulo privado de reportes y estadísticas operativas', () => {
       expect(renderData.kpis.monitoredFarms).toBe(12);
       expect(renderData.hasApplications).toBe(true);
       expect(renderData.latestApplications[0].farmName).toBe('La Esperanza');
+      expect(renderData.farmSelectorMeta).toEqual({
+        totalCount: 12,
+        shownCount: 1,
+        maxOptions: 100,
+        isTruncated: false,
+      });
+      expect(mockDb.Farm.findAll).not.toHaveBeenCalled();
+      expect(mockDb.sequelize.query).toHaveBeenCalledTimes(8);
     });
 
-    it('exporta CSV con encabezados de descarga y registra auditoría cuando format=csv', async () => {
-      mockDb.Farm.findAll.mockResolvedValue([]);
-      mockDb.FarmHealthReport.count.mockResolvedValue(0);
-      mockDb.FarmApplication.count.mockResolvedValue(0);
-      mockDb.Farm.count.mockResolvedValue(0);
-      mockDb.Farm.sum.mockResolvedValue(0);
-      mockDb.FarmApplication.findAll.mockResolvedValue([]);
-      mockDb.FarmHealthReport.findAll.mockResolvedValue([]);
+    it('cuando format=csv ejecuta únicamente la consulta CSV y omite KPIs, gráficas y farmOptions', async () => {
+      mockDb.sequelize.query.mockImplementation(
+        buildSqlRouter({
+          applications: [
+            {
+              id: 9,
+              applied_at: '2026-04-14',
+              createdAt: new Date('2026-04-14T12:00:00Z'),
+              product_name: 'Roundup Max',
+              active_ingredient: 'Glifosato',
+              dose_value: '2.5',
+              dose_unit: 'L/ha',
+              farm_name: 'La Esperanza',
+              farm_municipality: 'Culiacán',
+              farm_size_hectares: '120',
+              product_catalog_name: 'Roundup Max',
+              product_category: 'Herbicida',
+              technician_full_name: 'Luis Vázquez',
+            },
+          ],
+        }),
+      );
       mockDb.AuditLog.create.mockResolvedValue({});
 
       const req = {
         session: { user: { id: 2, role: 'admin' } },
         query: { format: 'csv', period: 'mensual', reportType: 'applications' },
       };
-
-      const res = {
-        render: jest.fn(),
-        status: jest.fn().mockReturnThis(),
-        setHeader: jest.fn(),
-        send: jest.fn(),
-      };
+      const res = createMockRes();
 
       await reportsPrivate(req, res);
+
+      expect(mockDb.sequelize.query).toHaveBeenCalledTimes(1);
+      const [executedSql] = mockDb.sequelize.query.mock.calls[0];
+      expect(executedSql).toContain('FROM "FarmApplications" fa');
+      expect(executedSql).not.toContain('LIMIT');
 
       expect(res.setHeader).toHaveBeenCalledWith(
         'Content-Type',
@@ -258,6 +401,7 @@ describe('módulo privado de reportes y estadísticas operativas', () => {
         expect.stringContaining('attachment; filename='),
       );
       expect(res.send).toHaveBeenCalledTimes(1);
+      expect(res.send.mock.calls[0][0]).toContain('"Roundup Max"');
       expect(mockDb.AuditLog.create).toHaveBeenCalledWith(
         expect.objectContaining({
           user_id: 2,
@@ -267,20 +411,48 @@ describe('módulo privado de reportes y estadísticas operativas', () => {
       );
     });
 
+    it('cuando format=csv&reportType=health ejecuta únicamente la consulta de sanidad', async () => {
+      mockDb.sequelize.query.mockImplementation(
+        buildSqlRouter({
+          healthExport: [
+            {
+              id: 4,
+              observed_at: '2026-04-15',
+              createdAt: new Date('2026-04-15T12:00:00Z'),
+              plague_name: 'Roya',
+              severity: 'high',
+              status: 'open',
+              description: 'Manchas en hoja',
+              farm_name: 'Parcela Sur',
+              technician_full_name: 'Ana López',
+            },
+          ],
+        }),
+      );
+      mockDb.AuditLog.create.mockResolvedValue({});
+
+      const req = {
+        session: { user: { id: 2, role: 'inifap' } },
+        query: { format: 'csv', period: 'mensual', reportType: 'health' },
+      };
+      const res = createMockRes();
+
+      await reportsPrivate(req, res);
+
+      expect(mockDb.sequelize.query).toHaveBeenCalledTimes(1);
+      const [executedSql] = mockDb.sequelize.query.mock.calls[0];
+      expect(executedSql).toContain('FROM "FarmHealthReports" hr');
+      expect(res.send.mock.calls[0][0]).toContain('"Roya"');
+    });
+
     it('responde 500 con fallback seguro ante error de base de datos', async () => {
-      mockDb.Farm.findAll.mockRejectedValue(new Error('DB failure'));
+      mockDb.sequelize.query.mockRejectedValue(new Error('DB failure'));
 
       const req = {
         session: { user: { id: 1, role: 'admin' } },
         query: {},
       };
-
-      const res = {
-        render: jest.fn(),
-        status: jest.fn().mockReturnThis(),
-        setHeader: jest.fn(),
-        send: jest.fn(),
-      };
+      const res = createMockRes();
 
       await reportsPrivate(req, res);
 
@@ -291,34 +463,42 @@ describe('módulo privado de reportes y estadísticas operativas', () => {
           errorMessage:
             'Ocurrió un error al cargar las estadísticas del sistema.',
           hasApplications: false,
+          farmSelectorMeta: expect.objectContaining({
+            maxOptions: 100,
+            isTruncated: false,
+          }),
         }),
       );
     });
 
-    it('genera Resumen Ejecutivo en PDF (format=pdf) y soporta disposición inline', async () => {
-      mockDb.Farm.findAll.mockResolvedValue([]);
-      mockDb.FarmHealthReport.count.mockResolvedValue(0);
-      mockDb.FarmApplication.count.mockResolvedValue(0);
-      mockDb.Farm.count.mockResolvedValue(0);
-      mockDb.Farm.sum.mockResolvedValue(0);
-      mockDb.FarmApplication.findAll.mockResolvedValue([]);
-      mockDb.FarmHealthReport.findAll.mockResolvedValue([]);
+    it('genera Resumen Ejecutivo en PDF (format=pdf) sin consultar farmOptions y soporta inline', async () => {
+      mockDb.sequelize.query.mockImplementation(
+        buildSqlRouter({
+          farmStats: [
+            {
+              monitoredFarms: 0,
+              totalHectares: 0,
+              totalAccessibleFarms: 0,
+            },
+          ],
+          healthStats: [{ reportedPlagues: 0, criticalAlerts: 0 }],
+          productDistribution: [],
+          topPlagues: [],
+          activeFarms: [],
+          applications: [],
+        }),
+      );
       mockDb.AuditLog.create.mockResolvedValue({});
 
       const req = {
         user: { id: 3, role: 'admin', full_name: 'Dra. Elena Ríos' },
         query: { format: 'pdf', period: 'semanal', disposition: 'inline' },
       };
-
-      const res = {
-        render: jest.fn(),
-        status: jest.fn().mockReturnThis(),
-        setHeader: jest.fn(),
-        send: jest.fn(),
-      };
+      const res = createMockRes();
 
       await reportsPrivate(req, res);
 
+      expect(mockDb.sequelize.query).toHaveBeenCalledTimes(7);
       expect(res.setHeader).toHaveBeenCalledWith(
         'Content-Type',
         'application/pdf',

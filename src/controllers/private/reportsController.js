@@ -6,6 +6,8 @@ import {
   buildOperationalReportPdfFilename,
 } from '../../services/reportPdfService.js';
 import {
+  MAX_FARM_OPTIONS,
+  normalizeReportQuery,
   getOperationalReportsData,
   generateOperationalReportCsv,
 } from '../../services/reportsService.js';
@@ -56,6 +58,12 @@ const getFallbackReportsPayload = () => ({
   topPlagues: [],
   activeFarms: [],
   farmOptions: [],
+  farmSelectorMeta: {
+    totalCount: 0,
+    shownCount: 0,
+    maxOptions: MAX_FARM_OPTIONS,
+    isTruncated: false,
+  },
   latestApplications: [],
   hasApplications: false,
   hasPlagues: false,
@@ -67,21 +75,26 @@ const getFallbackReportsPayload = () => ({
   },
 });
 
-const sendCsvExport = async (res, data, user) => {
+const sendCsvExport = async (res, normalizedQuery, user) => {
   const csv = await generateOperationalReportCsv({
-    reportType: data.query.reportType,
-    data,
+    reportType: normalizedQuery.reportType,
+    query: normalizedQuery,
     user,
   });
 
-  await logExportAudit(user, data.query.reportType, data.query.period, 'csv');
+  await logExportAudit(
+    user,
+    normalizedQuery.reportType,
+    normalizedQuery.period,
+    'csv',
+  );
 
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader(
     'Content-Disposition',
     `attachment; filename="${buildCsvFilename(
-      data.query.reportType,
-      data.query.period,
+      normalizedQuery.reportType,
+      normalizedQuery.period,
     )}"`,
   );
   return res.send(csv);
@@ -107,16 +120,20 @@ export const reportsPrivate = async (req, res) => {
   const user = req.session?.user || req.user;
 
   try {
-    const data = await getOperationalReportsData(user, req.query);
+    const normalizedQuery = normalizeReportQuery(req.query);
 
-    if (data.query.format === 'csv') {
-      return await sendCsvExport(res, data, user);
+    if (normalizedQuery.format === 'csv') {
+      return await sendCsvExport(res, normalizedQuery, user);
     }
 
-    if (data.query.format === 'pdf') {
-      return await sendPdfExport(req, res, data, user);
+    if (normalizedQuery.format === 'pdf') {
+      const pdfData = await getOperationalReportsData(user, normalizedQuery, {
+        includeFarmOptions: false,
+      });
+      return await sendPdfExport(req, res, pdfData, user);
     }
 
+    const data = await getOperationalReportsData(user, normalizedQuery);
     return res.render('private/admin/reports', {
       layout: privateLayout,
       pageTitle: 'Reportes y Estadísticas',
