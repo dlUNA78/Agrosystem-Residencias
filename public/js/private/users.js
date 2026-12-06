@@ -4,6 +4,17 @@ import { initializePrivateSearchBars } from './search-bar.js';
 const VIEW_STORAGE_KEY = 'agrosystem:users:view';
 const ACTIVE_BTN_CLASSES = ['bg-[#1b4332]', 'text-white', 'shadow-2xs'];
 const INACTIVE_BTN_CLASSES = ['text-slate-600', 'hover:text-slate-900'];
+const DISABLED_SUBROLE_CLASSES = [
+  'bg-slate-100',
+  'text-slate-400',
+  'cursor-not-allowed',
+  'opacity-70',
+];
+const USER_ROLE_LABELS = Object.freeze({
+  inifap: 'Personal Técnico INIFAP',
+  agricultor: 'Productor Agrícola',
+  admin: 'Administrador General',
+});
 
 const setFieldValue = (id, value) => {
   const el = document.getElementById(id);
@@ -17,9 +28,203 @@ const setText = (id, value) => {
 
 const safeJsonParse = (str) => {
   try {
-    return JSON.parse(str || '[]');
+    const parsed = JSON.parse(str || '[]');
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
+  }
+};
+
+const safeJsonParseObject = (str) => {
+  try {
+    const parsed = JSON.parse(str || '{}');
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? parsed
+      : {};
+  } catch {
+    return {};
+  }
+};
+
+const readPermissionLabelMap = () => {
+  const pageRoot = document.getElementById('users-page-root');
+  const fromRoot = safeJsonParseObject(pageRoot?.dataset?.permissionLabels);
+  if (Object.keys(fromRoot).length > 0) return fromRoot;
+
+  const fallback = {};
+  document.querySelectorAll('.perm-allow-checkbox').forEach((cb) => {
+    const labelSpan = cb.parentNode?.querySelector?.('span');
+    if (cb.value && labelSpan?.textContent) {
+      fallback[cb.value] = labelSpan.textContent.trim();
+    }
+  });
+  return fallback;
+};
+
+const formatUserRoleLabel = (role) =>
+  USER_ROLE_LABELS[role] || role || 'Sin definir';
+
+const findSubRoleOption = (selectEl, subroleId) => {
+  if (!selectEl || !subroleId) return null;
+  const target = String(subroleId);
+  return (
+    Array.from(selectEl.options || []).find(
+      (opt) => String(opt.value) === target,
+    ) || null
+  );
+};
+
+const resolveSubRoleName = (selectEl, subroleId, explicitName) => {
+  const cleaned = String(explicitName || '').trim();
+  if (cleaned) return cleaned;
+  const option = findSubRoleOption(selectEl, subroleId);
+  if (option?.textContent) return option.textContent.trim();
+  return subroleId ? `Sub-rol #${subroleId}` : '';
+};
+
+const resolveSubRolePermissions = (selectEl, subroleId) => {
+  const option = findSubRoleOption(selectEl, subroleId);
+  return option ? safeJsonParse(option.dataset?.permissions) : [];
+};
+
+const mapPermissionIdsToLabels = (ids, labelMap) => {
+  const uniqueIds = [...new Set((ids || []).filter(Boolean))];
+  return uniqueIds.map((id) => labelMap[id]).filter(Boolean);
+};
+
+export const buildDowngradeDetails = ({
+  initialRole,
+  nextRole,
+  initialSubroleName = '',
+  initialSubrolePermissions = [],
+  initialAllow = [],
+  labelMap = {},
+}) => {
+  const details = [
+    `Nivel base: ${formatUserRoleLabel(initialRole)} → ${formatUserRoleLabel(nextRole)}`,
+  ];
+
+  if (initialSubroleName) {
+    details.push(
+      `Sub-rol RBAC que se retirará automáticamente: ${initialSubroleName}`,
+    );
+  }
+
+  const allowLabels = mapPermissionIdsToLabels(initialAllow, labelMap);
+  if (allowLabels.length > 0) {
+    details.push(
+      `Permisos personalizados (Allow) que se limpiarán: ${allowLabels.join(', ')}`,
+    );
+  }
+
+  const delegatedLabels = mapPermissionIdsToLabels(
+    [...initialSubrolePermissions, ...initialAllow],
+    labelMap,
+  );
+  if (delegatedLabels.length > 0) {
+    details.push(
+      `Permisos delegados que perderá: ${delegatedLabels.join(', ')}`,
+    );
+  } else if (!initialSubroleName) {
+    details.push('Se retirará el acceso operativo al panel técnico INIFAP.');
+  }
+
+  return details;
+};
+
+export const syncSubRoleAvailability = ({
+  roleSelect,
+  subRoleSelect,
+  noticeEl,
+}) => {
+  if (!roleSelect || !subRoleSelect) return;
+  const isInifap = roleSelect.value === 'inifap';
+  if (!isInifap) {
+    subRoleSelect.value = '';
+  }
+  subRoleSelect.disabled = !isInifap;
+  DISABLED_SUBROLE_CLASSES.forEach((cls) =>
+    subRoleSelect.classList.toggle(cls, !isInifap),
+  );
+  noticeEl?.classList.toggle('hidden', isInifap);
+};
+
+const syncCustomPermissionsAvailability = (modal, isInifap) => {
+  const section = document.getElementById('perm-custom-overrides-section');
+  if (section) {
+    section.classList.toggle('opacity-60', !isInifap);
+    if (isInifap) {
+      section.removeAttribute('aria-disabled');
+    } else {
+      section.setAttribute('aria-disabled', 'true');
+    }
+  }
+  modal
+    .querySelectorAll('.perm-allow-checkbox, .perm-deny-checkbox')
+    .forEach((cb) => {
+      cb.disabled = !isInifap;
+    });
+};
+
+const resetFormConfirmationFlags = (form) => {
+  delete form.dataset.confirmed;
+  delete form.dataset.confirming;
+};
+
+const captureInitialUserState = ({ mode, data = {}, subRoleSelect }) => ({
+  mode,
+  userName: data.name || 'este usuario',
+  initialRole: data.role || '',
+  initialSubroleId: data.subrole || '',
+  initialSubroleName: resolveSubRoleName(
+    subRoleSelect,
+    data.subrole,
+    data.subroleName,
+  ),
+  initialSubrolePermissions: resolveSubRolePermissions(
+    subRoleSelect,
+    data.subrole,
+  ),
+  initialAllow: safeJsonParse(data.allow),
+});
+
+const isInifapDowngrade = (state, nextRole) =>
+  state.mode !== 'create' &&
+  state.initialRole === 'inifap' &&
+  nextRole !== 'inifap';
+
+const handleDowngradeConfirmationSubmit = async ({
+  event,
+  form,
+  state,
+  nextRole,
+}) => {
+  if (form.dataset.confirmed === 'true') return;
+  if (!isInifapDowngrade(state, nextRole)) return;
+
+  event.preventDefault();
+  if (form.dataset.confirming === 'true') return;
+  form.dataset.confirming = 'true';
+
+  const details = buildDowngradeDetails({
+    ...state,
+    nextRole,
+    labelMap: readPermissionLabelMap(),
+  });
+
+  const accepted = await confirmAsyncAction({
+    title: '¿Confirmar degradación de rol institucional?',
+    description: `Se degradará la cuenta de ${state.userName} y se revocarán automáticamente sus atribuciones delegadas INIFAP.`,
+    details,
+    confirmLabel: 'Sí, confirmar degradación',
+    cancelLabel: 'Cancelar',
+    variant: 'warning',
+  });
+
+  delete form.dataset.confirming;
+  if (accepted) {
+    form.dataset.confirmed = 'true';
+    form.submit();
   }
 };
 
@@ -106,15 +311,33 @@ const populateUserEditFields = (data) => {
   setFieldValue('user-direccion', data.address || '');
 };
 
-const initializeUserFormModal = () => {
+export const initializeUserFormModal = () => {
   const modalUser = document.getElementById('modal-user');
   const formUser = document.getElementById('form-user');
   const passwordGroup = document.getElementById('password-group');
   const userPassword = document.getElementById('user-password');
+  const roleSelect = document.getElementById('user-rol');
+  const subRoleSelect = document.getElementById('user-subrole');
+  const subRoleNotice = document.getElementById('user-subrole-notice');
 
   if (!modalUser || !formUser) return;
 
+  let modalState = captureInitialUserState({
+    mode: 'create',
+    data: {},
+    subRoleSelect,
+  });
+
+  const syncRoleFields = () => {
+    syncSubRoleAvailability({
+      roleSelect,
+      subRoleSelect,
+      noticeEl: subRoleNotice,
+    });
+  };
+
   const closeModal = () => {
+    resetFormConfirmationFlags(formUser);
     modalUser.classList.add('hidden');
     modalUser.classList.remove('flex');
     window.modalScrollLock?.unlock();
@@ -122,11 +345,18 @@ const initializeUserFormModal = () => {
 
   const openCreateModal = () => {
     formUser.reset();
+    resetFormConfirmationFlags(formUser);
+    modalState = captureInitialUserState({
+      mode: 'create',
+      data: {},
+      subRoleSelect,
+    });
     formUser.action = '/private/users/create';
     setText('modal-user-title', 'Nuevo Usuario Institucional');
     setPersonalFieldsReadOnly(false);
     passwordGroup?.classList.remove('hidden');
     if (userPassword) userPassword.required = true;
+    syncRoleFields();
     modalUser.classList.remove('hidden');
     modalUser.classList.add('flex');
     window.modalScrollLock?.lock();
@@ -134,17 +364,35 @@ const initializeUserFormModal = () => {
 
   const openEditModal = (btn) => {
     const data = btn.dataset;
+    resetFormConfirmationFlags(formUser);
+    modalState = captureInitialUserState({
+      mode: 'edit',
+      data,
+      subRoleSelect,
+    });
     formUser.action = `/private/users/edit/${data.id}`;
     setText('modal-user-title', 'Editar Atribuciones Institucionales');
     populateUserEditFields(data);
     setPersonalFieldsReadOnly(true);
     passwordGroup?.classList.add('hidden');
     if (userPassword) userPassword.required = false;
+    syncRoleFields();
 
     modalUser.classList.remove('hidden');
     modalUser.classList.add('flex');
     window.modalScrollLock?.lock();
   };
+
+  roleSelect?.addEventListener('change', syncRoleFields);
+
+  formUser.addEventListener('submit', (event) => {
+    handleDowngradeConfirmationSubmit({
+      event,
+      form: formUser,
+      state: modalState,
+      nextRole: roleSelect?.value || '',
+    });
+  });
 
   document.addEventListener('click', (event) => {
     if (event.target.closest('#btn-add-user, #btn-add-user-card')) {
@@ -213,12 +461,31 @@ const initializeUserDetailModal = () => {
   });
 };
 
-const initializeUserPermissionsModal = () => {
+export const initializeUserPermissionsModal = () => {
   const modal = document.getElementById('modal-user-permissions');
   const form = document.getElementById('form-user-permissions');
+  const roleSelect = document.getElementById('perm-user-role');
+  const subRoleSelect = document.getElementById('perm-user-subrole');
+  const subRoleNotice = document.getElementById('perm-user-subrole-notice');
   if (!modal || !form) return;
 
+  let modalState = captureInitialUserState({
+    mode: 'permissions',
+    data: {},
+    subRoleSelect,
+  });
+
+  const syncRoleFields = () => {
+    syncSubRoleAvailability({
+      roleSelect,
+      subRoleSelect,
+      noticeEl: subRoleNotice,
+    });
+    syncCustomPermissionsAvailability(modal, roleSelect?.value === 'inifap');
+  };
+
   const closeModal = () => {
+    resetFormConfirmationFlags(form);
     modal.classList.add('hidden');
     modal.classList.remove('flex');
     window.modalScrollLock?.unlock();
@@ -231,37 +498,50 @@ const initializeUserPermissionsModal = () => {
     });
   };
 
-  document.addEventListener('click', (event) => {
-    const btn = event.target.closest('.btn-user-rbac');
-    if (!btn) return;
+  const openPermissionsModal = (btn) => {
     const data = btn.dataset;
+    resetFormConfirmationFlags(form);
+    modalState = captureInitialUserState({
+      mode: 'permissions',
+      data,
+      subRoleSelect,
+    });
 
     form.action = `/private/rbac/users/${data.id}/permissions`;
     setText('permissions-user-subtitle', `${data.name} · ${data.email}`);
 
-    const roleSelect = document.getElementById('perm-user-role');
     if (roleSelect) {
-      if (data.role === 'admin') {
-        roleSelect.value = 'admin';
-        roleSelect.disabled = true;
-      } else {
-        roleSelect.disabled = false;
-        roleSelect.value = data.role || 'inifap';
-      }
+      const isAdmin = data.role === 'admin';
+      roleSelect.disabled = isAdmin;
+      roleSelect.value = isAdmin ? 'admin' : data.role || 'inifap';
     }
 
     setFieldValue('perm-user-status', data.status || 'activo');
     setFieldValue('perm-user-subrole', data.subrole || '');
 
-    const allowList = safeJsonParse(data.allow);
-    const denyList = safeJsonParse(data.deny);
-
-    syncCheckboxes('.perm-allow-checkbox', allowList);
-    syncCheckboxes('.perm-deny-checkbox', denyList);
+    syncCheckboxes('.perm-allow-checkbox', safeJsonParse(data.allow));
+    syncCheckboxes('.perm-deny-checkbox', safeJsonParse(data.deny));
+    syncRoleFields();
 
     modal.classList.remove('hidden');
     modal.classList.add('flex');
     window.modalScrollLock?.lock();
+  };
+
+  roleSelect?.addEventListener('change', syncRoleFields);
+
+  form.addEventListener('submit', (event) => {
+    handleDowngradeConfirmationSubmit({
+      event,
+      form,
+      state: modalState,
+      nextRole: roleSelect?.value || '',
+    });
+  });
+
+  document.addEventListener('click', (event) => {
+    const btn = event.target.closest('.btn-user-rbac');
+    if (btn) openPermissionsModal(btn);
   });
 
   document
@@ -305,7 +585,7 @@ const initializeRoleModals = () => {
     setText('modal-role-title', `Editar Sub-rol: ${data.name}`);
     setFieldValue('role-nombre', data.name || '');
     setFieldValue('role-descripcion', data.description || '');
-    setFieldValue('role-base', data.baseRole || 'inifap');
+    setFieldValue('role-base', 'inifap');
     setFieldValue('role-badge-color', data.badgeColor || 'purple');
 
     const perms = safeJsonParse(data.permissions);

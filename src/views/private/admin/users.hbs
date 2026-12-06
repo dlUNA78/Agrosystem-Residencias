@@ -1,4 +1,4 @@
-<div id="users-page-root" class="mx-auto max-w-7xl space-y-6 font-['Geist'] text-slate-900">
+<div id="users-page-root" data-permission-labels="{{permissionLabelsJson}}" class="mx-auto max-w-7xl space-y-6 font-['Geist'] text-slate-900">
   <!-- Cabecera Institucional y Ruta -->
   <header class="flex flex-col gap-3 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs sm:flex-row sm:items-center sm:justify-between">
     <div>
@@ -227,6 +227,7 @@
                     data-role="{{role}}"
                     data-status="{{status}}"
                     data-subrole="{{rbac_role_id}}"
+                    data-subrole-name="{{#if rbacRole}}{{rbacRole.name}}{{/if}}"
                     data-allow="{{json custom_permissions.allow}}"
                     data-deny="{{json custom_permissions.deny}}"
                   >
@@ -261,6 +262,9 @@
                     data-email="{{email}}"
                     data-role="{{role}}"
                     data-subrole="{{rbac_role_id}}"
+                    data-subrole-name="{{#if rbacRole}}{{rbacRole.name}}{{/if}}"
+                    data-allow="{{json custom_permissions.allow}}"
+                    data-deny="{{json custom_permissions.deny}}"
                     data-job="{{job_title}}"
                     data-phone="{{phone}}"
                     data-address="{{address}}"
@@ -371,6 +375,7 @@
               data-role="{{role}}"
               data-status="{{status}}"
               data-subrole="{{rbac_role_id}}"
+              data-subrole-name="{{#if rbacRole}}{{rbacRole.name}}{{/if}}"
               data-allow="{{json custom_permissions.allow}}"
               data-deny="{{json custom_permissions.deny}}"
             >
@@ -405,6 +410,9 @@
               data-email="{{email}}"
               data-role="{{role}}"
               data-subrole="{{rbac_role_id}}"
+              data-subrole-name="{{#if rbacRole}}{{rbacRole.name}}{{/if}}"
+              data-allow="{{json custom_permissions.allow}}"
+              data-deny="{{json custom_permissions.deny}}"
               data-job="{{job_title}}"
               data-phone="{{phone}}"
               data-address="{{address}}"
@@ -965,7 +973,7 @@
           >
             <option value="">Ninguno (Predeterminado)</option>
             {{#each rbacRoles}}
-            <option value="{{id}}">{{name}}</option>
+            <option value="{{id}}" data-permissions="{{json permissions}}">{{name}}</option>
             {{/each}}
           </select>
         </div>
@@ -986,6 +994,14 @@
           </select>
         </div>
       </div>
+
+      <p
+        id="user-subrole-notice"
+        role="note"
+        class="hidden rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2 text-[11px] font-medium text-amber-900"
+      >
+        Solo aplica a personal técnico INIFAP; al degradar se retirará el sub-rol y los permisos personalizados automáticamente.
+      </p>
 
       <div>
         <label for="user-direccion" class="mb-1 block font-['Geist_Mono'] text-[10px] font-semibold uppercase tracking-wider text-slate-600">
@@ -1096,14 +1112,22 @@
           >
             <option value="">Sin sub-rol (Base estándar)</option>
             {{#each rbacRoles}}
-            <option value="{{id}}">{{name}}</option>
+            <option value="{{id}}" data-permissions="{{json permissions}}">{{name}}</option>
             {{/each}}
           </select>
         </div>
       </div>
 
+      <p
+        id="perm-user-subrole-notice"
+        role="note"
+        class="hidden rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2 text-[11px] font-medium text-amber-900"
+      >
+        Solo aplica a personal técnico INIFAP; al degradar se retirará el sub-rol y los permisos personalizados automáticamente.
+      </p>
+
       <!-- Excepciones individuales (Allow / Deny) -->
-      <div class="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+      <div id="perm-custom-overrides-section" class="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
         <div>
           <h4 class="text-xs font-bold text-slate-900">Excepciones Granulares Individuales (Overrides)</h4>
           <p class="text-[11px] text-slate-500">
@@ -1236,7 +1260,6 @@
             class="w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2 text-xs text-slate-900"
           >
             <option value="inifap" selected>Personal INIFAP</option>
-            <option value="agricultor">Agricultor</option>
           </select>
         </div>
 

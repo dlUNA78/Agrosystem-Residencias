@@ -34,6 +34,14 @@ const privateLayout = path.join(__dirname, '../../views/layouts/private');
 
 const { User, RbacRole } = db;
 
+const PERMISSION_LABELS_JSON = JSON.stringify(
+  Object.fromEntries(
+    PERMISSION_DEFINITIONS.flatMap((group) =>
+      group.items.map((item) => [item.id, item.label]),
+    ),
+  ),
+);
+
 const SUCCESS_MESSAGES = {
   usuario_creado: 'Usuario institucional registrado correctamente.',
   usuario_actualizado: 'Datos y permisos del usuario actualizados.',
@@ -230,6 +238,7 @@ const buildUsersViewContext = ({
     users: safeUsers,
     rbacRoles: plainRoles,
     permissionDefinitions: PERMISSION_DEFINITIONS,
+    permissionLabelsJson: PERMISSION_LABELS_JSON,
     codes: safeCodes,
     revealedCodes: popRevealedCodes(req),
     codeFilters: {
@@ -299,6 +308,7 @@ export const usersPrivate = async (req, res) => {
       users: [],
       rbacRoles: [],
       permissionDefinitions: PERMISSION_DEFINITIONS,
+      permissionLabelsJson: PERMISSION_LABELS_JSON,
       codes: [],
       stats: { total: 0, activos: 0, inifap: 0, admins: 0 },
       error: 'Ocurrió un error al cargar la lista de usuarios.',
