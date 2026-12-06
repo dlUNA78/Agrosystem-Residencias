@@ -340,14 +340,36 @@ export const swapFragments = (doc, selectors = []) => {
   refreshLucideIcons();
 };
 
+const buildConfirmDetailsList = (details) => {
+  const items = Array.isArray(details)
+    ? details.map((item) => String(item ?? '').trim()).filter(Boolean)
+    : [];
+  if (items.length === 0) return null;
+
+  const list = document.createElement('ul');
+  list.setAttribute('data-confirm-details', 'true');
+  list.className =
+    'mt-3 max-h-44 list-disc space-y-1 overflow-y-auto rounded-xl border border-border/70 bg-muted/45 py-2.5 pl-6 pr-3.5 text-[11px] leading-relaxed text-foreground';
+
+  items.forEach((entry) => {
+    const li = document.createElement('li');
+    li.textContent = entry;
+    list.appendChild(li);
+  });
+
+  return list;
+};
+
 const buildConfirmDialogElements = ({
   title,
   description,
+  details = [],
   confirmLabel,
   cancelLabel,
   variant,
 }) => {
   const theme = CONFIRM_THEMES[variant] || CONFIRM_THEMES.editorial;
+  const detailsList = buildConfirmDetailsList(details);
 
   const wrapper = document.createElement('div');
   wrapper.setAttribute('role', 'dialog');
@@ -360,9 +382,9 @@ const buildConfirmDialogElements = ({
   const backdrop = document.createElement('div');
   backdrop.className = 'absolute inset-0 bg-black/45 backdrop-blur-xs';
 
+  const panelWidthClass = detailsList ? 'max-w-lg' : 'max-w-md';
   const panel = document.createElement('div');
-  panel.className =
-    'relative z-10 w-full max-w-md overflow-hidden rounded-2xl border border-border/80 bg-card shadow-2xl';
+  panel.className = `relative z-10 w-full ${panelWidthClass} overflow-hidden rounded-2xl border border-border/80 bg-card shadow-2xl`;
 
   const body = document.createElement('div');
   body.className = 'flex items-start gap-3.5 p-6';
@@ -384,6 +406,9 @@ const buildConfirmDialogElements = ({
   desc.textContent = description;
 
   copy.append(heading, desc);
+  if (detailsList) {
+    copy.appendChild(detailsList);
+  }
   body.append(badge, copy);
 
   const footer = document.createElement('div');
@@ -411,6 +436,7 @@ const buildConfirmDialogElements = ({
 export const confirmAsyncAction = ({
   title = '¿Confirmar acción?',
   description = 'Verifica que deseas continuar con esta operación.',
+  details = [],
   confirmLabel = 'Confirmar',
   cancelLabel = 'Cancelar',
   variant = 'editorial',
@@ -421,6 +447,7 @@ export const confirmAsyncAction = ({
       buildConfirmDialogElements({
         title,
         description,
+        details,
         confirmLabel,
         cancelLabel,
         variant,
