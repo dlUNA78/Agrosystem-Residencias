@@ -16,6 +16,7 @@ import {
 
 const env = getRuntimeEnv();
 const BASE_URL = normalizeBaseUrl(env.BASE_URL);
+const CSRF_COOKIE_NAME = 'agrosystem.csrf';
 const SLEEP_SECONDS = parseNonNegativeNumber(env.K6_SLEEP, 0.2);
 const ROLE = String(env.LOADTEST_ROLE || 'admin')
   .trim()
@@ -46,6 +47,14 @@ export const options = buildWorkloadOptions(env, {
   },
 });
 
+const extractCsrfToken = (res) => {
+  try {
+    return String(res.html('meta[name="csrf-token"]').attr('content') || '');
+  } catch {
+    return '';
+  }
+};
+
 export function setup() {
   const { email, password } = getCredentials(env, { required: true });
 
@@ -57,10 +66,21 @@ export function setup() {
     'GET /auth/login: status 200': (r) => r.status === 200,
   });
 
+  const csrfToken = extractCsrfToken(loginPageRes);
+  const csrfCookie = extractCookieValue(loginPageRes, CSRF_COOKIE_NAME);
+  const loginHeaders = {
+    ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+    ...(csrfCookie ? { Cookie: `${CSRF_COOKIE_NAME}=${csrfCookie}` } : {}),
+  };
+
   const loginRes = http.post(
     `${BASE_URL}/auth/login`,
-    { email, password },
-    { redirects: 0, tags: { name: 'auth_login_post' } },
+    { email, password, ...(csrfToken ? { _csrf: csrfToken } : {}) },
+    {
+      headers: loginHeaders,
+      redirects: 0,
+      tags: { name: 'auth_login_post' },
+    },
   );
   loginDuration.add(loginRes.timings.duration);
 
@@ -172,11 +192,24 @@ export default function (data) {
 
 export function teardown(data) {
   if (!data?.cookieHeader) return;
+  const profileRes = http.get(`${data.baseUrl}/profile`, {
+    headers: buildRequestHeaders({ Cookie: data.cookieHeader }, env),
+    tags: { name: 'auth_logout_csrf' },
+  });
+  const csrfToken = extractCsrfToken(profileRes);
+  const csrfCookie = extractCookieValue(profileRes, CSRF_COOKIE_NAME);
+  const cookieHeader = csrfCookie
+    ? `${data.cookieHeader}; ${CSRF_COOKIE_NAME}=${csrfCookie}`
+    : data.cookieHeader;
+
   http.post(
     `${data.baseUrl}/auth/logout`,
-    {},
+    csrfToken ? { _csrf: csrfToken } : {},
     {
-      headers: { Cookie: data.cookieHeader },
+      headers: {
+        Cookie: cookieHeader,
+        ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+      },
       redirects: 0,
       tags: { name: 'auth_logout' },
     },

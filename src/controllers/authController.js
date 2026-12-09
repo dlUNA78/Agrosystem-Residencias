@@ -13,6 +13,7 @@ import {
   recordUserRoleAudit,
   resolveSubRoleRecord,
 } from '../services/userRoleAuditService.js';
+import { clearCsrfCookie, rotateCsrfToken } from '../config/csrf.js';
 import { sendForbiddenResponse } from '../utils/errorRenderer.js';
 import {
   sanitizeText,
@@ -149,6 +150,7 @@ const completeUpgradeSessionAndRedirect = (req, res, next) => {
       if (err) console.error('Error regenerando sesión en upgrade:', err);
       req.logIn(req.user, (loginErr) => {
         if (loginErr) return next(loginErr);
+        rotateCsrfToken(req, res);
         return res.redirect('/dashboard');
       });
     });
@@ -267,6 +269,7 @@ export const authController = {
         if (cookieName) {
           res.clearCookie(cookieName, clearCookieOptions);
         }
+        clearCsrfCookie(res);
         res.redirect('/auth/login');
       });
     });

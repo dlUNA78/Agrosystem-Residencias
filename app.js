@@ -4,6 +4,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import express from 'express';
 import compression from 'compression';
+import cookieParser from 'cookie-parser';
 import hbs from 'express-hbs';
 import session from 'express-session';
 import passport from 'passport';
@@ -27,6 +28,11 @@ import {
   getUserRoleSummary,
 } from './src/services/rbacService.js';
 import { enrichSessionActivity } from './src/services/sessionManagementService.js';
+import {
+  csrfErrorHandler,
+  csrfProtectionMiddleware,
+  csrfTokenMiddleware,
+} from './src/config/csrf.js';
 import { sendNotFoundResponse } from './src/utils/errorRenderer.js';
 
 const { sequelize } = db;
@@ -385,6 +391,7 @@ app.use(
 );
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+app.use(cookieParser());
 
 // --- CONFIGURACIÓN DE SESIONES Y PASSPORT ---
 
@@ -680,6 +687,10 @@ app.use((req, res, next) => {
   next();
 });
 
+// Protección CSRF antes que el emisor para rechazar POST inválidos con 403 inmediato
+app.use(csrfProtectionMiddleware);
+app.use(csrfTokenMiddleware);
+
 app.get('/login', (_req, res) => res.redirect(302, '/auth/login'));
 app.get('/register', (_req, res) => res.redirect(302, '/auth/register'));
 
@@ -688,8 +699,9 @@ app.use('/', publicRoutes);
 app.use('/', notificationRoutes);
 app.use('/', privateRoutes);
 
-// Manejador 404 para rutas inexistentes
+// Manejador 404 para rutas inexistentes y errores CSRF
 app.use((req, res) => sendNotFoundResponse(req, res));
+app.use(csrfErrorHandler);
 
 // Arrancar el servidor solo si no estamos en entorno de prueba
 if (process.env.NODE_ENV !== 'test') {
