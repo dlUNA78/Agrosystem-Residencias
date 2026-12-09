@@ -1,6 +1,25 @@
 (() => {
   'use strict';
 
+  const getCsrfToken = () =>
+    document
+      .querySelector('meta[name="csrf-token"]')
+      ?.getAttribute('content')
+      ?.trim() || '';
+
+  const buildMutationHeaders = () => {
+    const headers = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      'X-Requested-With': 'fetch',
+    };
+    const token = getCsrfToken();
+    if (token) {
+      headers['X-CSRF-Token'] = token;
+    }
+    return headers;
+  };
+
   document.addEventListener('DOMContentLoaded', () => {
     initNotificationsHub();
   });
@@ -232,10 +251,8 @@
         try {
           const res = await fetch('/api/notifications/read-all', {
             method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Accept: 'application/json',
-            },
+            credentials: 'same-origin',
+            headers: buildMutationHeaders(),
           });
           if (res.ok) {
             updateBadgeCount(0);
@@ -443,7 +460,8 @@
       try {
         await fetch(`/api/notifications/${notifId}/read`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          headers: buildMutationHeaders(),
         });
         if (cardEl) {
           cardEl.setAttribute('data-notification-unread', 'false');

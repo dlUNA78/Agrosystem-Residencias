@@ -212,10 +212,57 @@ export const setRegionLoading = (
   container.appendChild(overlay);
 };
 
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+export const getCsrfToken = () => {
+  if (typeof document === 'undefined') return '';
+  const meta = document.querySelector?.('meta[name="csrf-token"]');
+  return String(meta?.getAttribute?.('content') || '').trim();
+};
+
+const normalizeHeadersToObject = (rawHeaders) => {
+  if (!rawHeaders) return {};
+  if (typeof Headers !== 'undefined' && rawHeaders instanceof Headers) {
+    return Object.fromEntries(rawHeaders.entries());
+  }
+  return { ...rawHeaders };
+};
+
+const hasCsrfHeader = (headers) =>
+  Object.keys(headers).some((key) => key.toLowerCase() === 'x-csrf-token');
+
+const mergeCsrfHeader = (rawHeaders) => {
+  const headers = normalizeHeadersToObject(rawHeaders);
+  if (!hasCsrfHeader(headers)) {
+    const token = getCsrfToken();
+    if (token) {
+      headers['X-CSRF-Token'] = token;
+    }
+  }
+  return headers;
+};
+
+const extractJsonErrorMessage = (trimmed) => {
+  if (!trimmed.startsWith('{')) return null;
+  try {
+    const parsed = JSON.parse(trimmed);
+    const msg = parsed?.error || parsed?.message;
+    return typeof msg === 'string' && msg.trim()
+      ? msg.trim().slice(0, 320)
+      : null;
+  } catch {
+    return null;
+  }
+};
+
 const extractErrorMessage = (rawBody, status) => {
   const trimmed = String(rawBody || '').trim();
   if (!trimmed) {
     return `No se pudo completar la operación (HTTP ${status}).`;
+  }
+  const jsonMessage = extractJsonErrorMessage(trimmed);
+  if (jsonMessage) {
+    return jsonMessage;
   }
   if (!trimmed.startsWith('<')) {
     return trimmed.slice(0, 320);
@@ -263,7 +310,7 @@ export const buildFormRequest = (form, submitter = null) => {
     init: {
       method,
       body,
-      headers: { 'X-Requested-With': 'fetch' },
+      headers: mergeCsrfHeader({ 'X-Requested-With': 'fetch' }),
     },
   };
 };
@@ -277,13 +324,24 @@ const isLoginRedirect = (response) => {
   }
 };
 
+const buildFetchRequestInit = (init = {}) => {
+  const method = String((init && init.method) || 'GET').toUpperCase();
+  const requestInit = {
+    credentials: 'same-origin',
+    ...init,
+  };
+  if (!SAFE_METHODS.has(method)) {
+    requestInit.headers = mergeCsrfHeader(init ? init.headers : undefined);
+  }
+  return requestInit;
+};
+
 export const fetchHtmlDocument = async (url, init = {}) => {
   startProgressBar();
+  const requestInit = buildFetchRequestInit(init);
+
   try {
-    const response = await fetch(url, {
-      credentials: 'same-origin',
-      ...init,
-    });
+    const response = await fetch(url, requestInit);
 
     if (isLoginRedirect(response)) {
       window.location.href = response.url;

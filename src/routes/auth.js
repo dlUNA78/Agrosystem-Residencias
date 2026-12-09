@@ -1,5 +1,6 @@
 import express from 'express';
 import passport from 'passport';
+import { rotateCsrfToken } from '../config/csrf.js';
 import { authController } from '../controllers/authController.js';
 import { isAuthenticated } from '../middlewares/authMiddleware.js';
 import { authLimiter, upgradeLimiter } from '../middlewares/rateLimiter.js';
@@ -32,6 +33,7 @@ router.post('/login', authLimiter, (req, res, next) => {
     const completeLogin = () => {
       req.logIn(user, (err) => {
         if (err) return next(err);
+        rotateCsrfToken(req, res);
         res.locals.loginSucceeded = true;
         return res.redirect('/');
       });
