@@ -18,6 +18,7 @@ import db from './src/models/index.js';
 import publicRoutes from './src/routes/publicRoutes.js';
 import privateRoutes from './src/routes/privateRoutes.js';
 import authRoutes from './src/routes/auth.js';
+import cspReportRoutes from './src/routes/cspReportRoutes.js';
 import notificationRoutes from './src/routes/notificationRoutes.js';
 import {
   seedDefaultUsers,
@@ -28,6 +29,10 @@ import {
   getUserRoleSummary,
 } from './src/services/rbacService.js';
 import { enrichSessionActivity } from './src/services/sessionManagementService.js';
+import {
+  buildHelmetCspOptions,
+  CSP_REPORT_ENDPOINT,
+} from './src/config/csp.js';
 import {
   csrfErrorHandler,
   csrfProtectionMiddleware,
@@ -93,7 +98,7 @@ app.use(compression());
 // ─── SEGURIDAD: ENCABEZADOS HTTP CON HELMET ──────────────────────────────
 app.use(
   helmet({
-    contentSecurityPolicy: false,
+    contentSecurityPolicy: buildHelmetCspOptions(),
     crossOriginEmbedderPolicy: false,
     crossOriginResourcePolicy: false,
     referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
@@ -389,7 +394,12 @@ app.use(
   '/vendor/lucide',
   express.static(path.join(__dirname, 'node_modules/lucide/dist/umd')),
 );
-app.use(express.json());
+const globalJsonParser = express.json();
+app.use((req, res, next) =>
+  req.method === 'POST' && req.path === CSP_REPORT_ENDPOINT
+    ? next()
+    : globalJsonParser(req, res, next),
+);
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser());
 
@@ -687,8 +697,11 @@ app.use((req, res, next) => {
   next();
 });
 
-// Protección CSRF antes que el emisor para rechazar POST inválidos con 403 inmediato
+// Protección CSRF antes que el emisor para rechazar POST inválidos con 403 inmediato.
+// /api/csp-report va tras csrfProtectionMiddleware (bypass exacto) y antes de csrfTokenMiddleware/publicRoutes
+// para validar el bypass CSRF sin emitir cookies ni consumir rate limits públicos.
 app.use(csrfProtectionMiddleware);
+app.use(cspReportRoutes);
 app.use(csrfTokenMiddleware);
 
 app.get('/login', (_req, res) => res.redirect(302, '/auth/login'));

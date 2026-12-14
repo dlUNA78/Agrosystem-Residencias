@@ -605,3 +605,10 @@ export const upgradeLimiter = createRateLimiter(
   parsePositiveInt(process.env.UPGRADE_RATE_LIMIT_MAX, 3),
   'Demasiados intentos de canje de código INIFAP. Por favor espere 10 minutos antes de reintentar.',
 );
+
+// Rate limiter dedicado para reportes CSP (default 30 reportes / 60s por IP)
+export const cspReportLimiter = createRateLimiter(
+  parsePositiveInt(process.env.CSP_REPORT_RATE_LIMIT_WINDOW_MS, 60 * 1000),
+  parsePositiveInt(process.env.CSP_REPORT_RATE_LIMIT_MAX, 30),
+  'Demasiados reportes CSP recibidos. Intenta más tarde.',
+);
