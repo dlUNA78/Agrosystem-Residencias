@@ -1,12 +1,18 @@
 import {
   confirmAsyncAction,
   fetchHtmlDocument,
+  getCsrfToken,
   refreshLucideIcons,
   setRegionLoading,
   showAsyncToast,
   swapFragments,
   withButtonLoading,
 } from './asyncUi.js';
+
+const buildLandMutationHeaders = (baseHeaders = {}) => {
+  const token = getCsrfToken();
+  return token ? { ...baseHeaders, 'X-CSRF-Token': token } : { ...baseHeaders };
+};
 
 const VIEW_STORAGE_KEY = 'agrosystem:lands:view';
 const DEFAULT_CENTER = [23.634501, -102.552784];
@@ -329,13 +335,19 @@ const handleDelegatedStatusForm = async (form) => {
 
   const submitBtn = form.querySelector('button[type="submit"]');
   await withButtonLoading(submitBtn, 'Procesando...', async () => {
-    const response = await fetch(form.action, {
+    const actionUrl = form.getAttribute('action') || window.location.pathname;
+    const response = await fetch(actionUrl, {
       method: 'POST',
-      headers: { Accept: 'application/json', 'X-Requested-With': 'fetch' },
+      credentials: 'same-origin',
+      headers: buildLandMutationHeaders({
+        Accept: 'application/json',
+        'X-Requested-With': 'fetch',
+      }),
     });
     if (!response.ok) {
+      const payload = await response.json().catch(() => null);
       showAsyncToast(
-        'No se pudo completar la operación sobre el predio.',
+        payload?.error || 'No se pudo completar la operación sobre el predio.',
         'error',
       );
       return;
@@ -483,20 +495,23 @@ const submitNewLandAsync = async (form, closeModal) => {
   const errBox = document.getElementById('form-new-land-errors');
 
   await withButtonLoading(submitBtn, 'Guardando...', async () => {
+    const actionUrl = form.getAttribute('action') || window.location.pathname;
     const body = new URLSearchParams(new FormData(form));
-    const response = await fetch(form.action, {
+    const response = await fetch(actionUrl, {
       method: 'POST',
+      credentials: 'same-origin',
       body,
-      headers: {
+      headers: buildLandMutationHeaders({
         Accept: 'application/json',
         'X-Requested-With': 'XMLHttpRequest',
-      },
+      }),
     });
 
     if (!response.ok) {
       const payload = await response.json().catch(() => null);
       const msg =
         payload?.errors?.join(' ') ||
+        payload?.error ||
         'Revisa los datos capturados e inténtalo nuevamente.';
       if (errBox) {
         errBox.textContent = msg;

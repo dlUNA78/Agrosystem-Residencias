@@ -9,6 +9,7 @@
             <button type="button" data-land-modal-close class="rounded-lg px-3 py-2 text-sm font-bold text-muted-foreground hover:bg-muted">Cerrar</button>
         </header>
         <form id="form-create-cycle" action="/private/lands/{{land.id}}/cycles" method="POST" class="flex flex-col overflow-y-auto">
+            {{> shared/csrf-input}}
             <div class="space-y-5 p-6">
                 <!-- SECCIÓN: SELECCIÓN DE CULTIVO -->
                 <div class="space-y-3">
@@ -187,6 +188,7 @@
             <button type="button" data-land-modal-close class="rounded-lg px-3 py-2 text-sm font-bold text-muted-foreground hover:bg-muted">Cerrar</button>
         </header>
         <form action="/private/lands/{{land.id}}/health-reports" method="POST" class="flex flex-col overflow-y-auto">
+            {{> shared/csrf-input}}
             <div class="space-y-5 p-6">
                 <!-- SECCIÓN: SELECCIÓN DE PLAGA -->
                 <div class="space-y-3">
@@ -338,6 +340,7 @@
             <button type="button" data-land-modal-close class="rounded-lg px-3 py-2 text-sm font-bold text-muted-foreground hover:bg-muted">Cerrar</button>
         </header>
         <form action="/private/lands/{{land.id}}/applications" method="POST" class="flex flex-col overflow-y-auto">
+            {{> shared/csrf-input}}
             <div class="space-y-5 p-6">
                 <!-- PASO 1: SELECCIÓN DEL LOTE / CULTIVO A TRATAR -->
                 <div class="rounded-xl border border-primary/20 bg-primary/5 p-4 space-y-2.5">
@@ -516,6 +519,7 @@
             <button type="button" data-land-modal-close class="rounded-lg px-3 py-2 text-sm font-bold text-muted-foreground hover:bg-muted">Cerrar</button>
         </header>
         <form action="/private/lands/{{land.id}}/lots" method="POST" class="flex flex-col">
+            {{> shared/csrf-input}}
             <div class="space-y-4 p-6">
                 <div>
                     <label for="lot-name" class="mb-1.5 block text-xs font-bold text-muted-foreground">Nombre del lote o bloque *</label>
@@ -549,6 +553,7 @@
             <button type="button" data-land-modal-close class="rounded-lg px-3 py-2 text-sm font-bold text-muted-foreground hover:bg-muted">Cerrar</button>
         </header>
         <form id="form-edit-lot" action="/private/lands/{{land.id}}/lots/0/update" method="POST" class="flex flex-col">
+            {{> shared/csrf-input}}
             <div class="space-y-4 p-6">
                 <div>
                     <label for="edit-lot-name" class="mb-1.5 block text-xs font-bold text-muted-foreground">Nombre del lote o bloque *</label>

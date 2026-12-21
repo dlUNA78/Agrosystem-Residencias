@@ -12,9 +12,127 @@
     }
   });
 
+  function getCsrfToken() {
+    const meta = document.querySelector('meta[name="csrf-token"]');
+    return meta ? String(meta.getAttribute('content') || '').trim() : '';
+  }
+
+  function buildAvatarUploadHeaders() {
+    const headers = { 'X-Requested-With': 'fetch' };
+    const token = getCsrfToken();
+    if (token) {
+      headers['X-CSRF-Token'] = token;
+    }
+    return headers;
+  }
+
+  function isSameOriginUrl(candidateUrl) {
+    try {
+      const target = new URL(candidateUrl, window.location.origin);
+      return target.origin === window.location.origin;
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  function extractJsonError(trimmed, fallback) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      const msg = parsed && (parsed.error || parsed.message);
+      return typeof msg === 'string' && msg.trim()
+        ? msg.trim().slice(0, 240)
+        : fallback;
+    } catch (_err) {
+      return fallback;
+    }
+  }
+
+  function parseAvatarErrorText(rawBody) {
+    const fallback = 'No se pudo actualizar la foto de perfil.';
+    const trimmed = String(rawBody || '').trim();
+    if (!trimmed) return fallback;
+    if (trimmed.startsWith('{')) return extractJsonError(trimmed, fallback);
+    if (trimmed.startsWith('<')) return fallback;
+    return trimmed.slice(0, 240);
+  }
+
+  function setSubmitButtonState(submitBtn, isBusy, label) {
+    if (!submitBtn) return;
+    submitBtn.disabled = isBusy;
+    submitBtn.setAttribute('aria-busy', isBusy ? 'true' : 'false');
+    const labelEl = submitBtn.querySelector('span') || submitBtn;
+    labelEl.textContent = label;
+  }
+
+  async function handleAvatarUploadResponse(response, errorBox) {
+    if (!response.ok) {
+      const raw = await response.text();
+      showClientError(errorBox, parseAvatarErrorText(raw));
+      return false;
+    }
+    if (response.redirected && response.url) {
+      if (!isSameOriginUrl(response.url)) {
+        showClientError(errorBox, 'Redirección no permitida.');
+        return false;
+      }
+      window.location.assign(response.url);
+      return true;
+    }
+    window.location.reload();
+    return true;
+  }
+
+  function bindAvatarUploadSubmit(uploadForm, fileInput, errorBox) {
+    if (!uploadForm) return;
+    const submitBtn = uploadForm.querySelector('button[type="submit"]');
+    const labelEl = submitBtn
+      ? submitBtn.querySelector('span') || submitBtn
+      : null;
+    const originalLabel = labelEl ? labelEl.textContent : 'Subir';
+    let isUploadingAvatar = false;
+
+    uploadForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (isUploadingAvatar) return;
+      if (!fileInput.files || !fileInput.files[0]) {
+        showClientError(errorBox, 'Selecciona una imagen antes de subir.');
+        return;
+      }
+
+      const actionUrl =
+        uploadForm.getAttribute('action') || window.location.pathname;
+      isUploadingAvatar = true;
+      if (errorBox) errorBox.classList.add('hidden');
+      setSubmitButtonState(submitBtn, true, 'Subiendo...');
+
+      let didNavigate = false;
+      try {
+        const response = await fetch(actionUrl, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: buildAvatarUploadHeaders(),
+          body: new FormData(uploadForm),
+        });
+        didNavigate = await handleAvatarUploadResponse(response, errorBox);
+      } catch (_err) {
+        showClientError(
+          errorBox,
+          'Error de conexión al subir la imagen. Inténtalo de nuevo.',
+        );
+      } finally {
+        if (!didNavigate) {
+          isUploadingAvatar = false;
+          setSubmitButtonState(submitBtn, false, originalLabel);
+        }
+      }
+    });
+  }
+
   function initAvatarManager() {
     const fileInput = document.getElementById('avatar-file-input');
     const chooseBtn = document.getElementById('btn-choose-avatar');
+    const uploadForm = document.getElementById('avatar-upload-form');
+    const errorBox = document.getElementById('avatar-client-error');
     const previewImg = document.getElementById('avatar-preview-img');
     const fallbackBox = document.getElementById('avatar-fallback-box');
     const actionsBar = document.getElementById('avatar-actions-bar');
@@ -45,6 +163,7 @@
         return;
       }
 
+      if (errorBox) errorBox.classList.add('hidden');
       const reader = new FileReader();
       reader.addEventListener('load', (e) => {
         if (previewImg) {
@@ -64,6 +183,7 @@
     if (cancelBtn) {
       cancelBtn.addEventListener('click', () => {
         fileInput.value = '';
+        if (errorBox) errorBox.classList.add('hidden');
         if (actionsBar) {
           actionsBar.classList.add('hidden');
         }
@@ -77,6 +197,8 @@
         }
       });
     }
+
+    bindAvatarUploadSubmit(uploadForm, fileInput, errorBox);
   }
 
   function initProfileTabs() {

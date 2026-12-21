@@ -132,6 +132,7 @@
         enctype="multipart/form-data"
         class="w-full"
       >
+        {{> shared/csrf-input}}
         <input
           type="file"
           id="avatar-file-input"
@@ -139,6 +140,12 @@
           accept=".jpg,.jpeg,.png,.webp"
           class="hidden"
         />
+
+        <p
+          id="avatar-client-error"
+          role="alert"
+          class="mb-3 hidden rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] font-medium text-rose-700"
+        ></p>
 
         <div id="avatar-actions-bar" class="mb-4 hidden rounded-xl border border-emerald-200 bg-emerald-50/80 p-2.5 text-center">
           <p class="mb-2 text-[11px] font-medium text-emerald-900">Nueva imagen seleccionada</p>
@@ -170,6 +177,7 @@
         method="POST"
         class="mb-3"
       >
+        {{> shared/csrf-input}}
         <input type="hidden" name="remove_avatar" value="true" />
         <button
           type="submit"
@@ -322,6 +330,7 @@
         </div>
 
         <form action="{{#if isPrivatePath}}/private/profile{{else}}/profile{{/if}}" method="POST" class="space-y-4">
+          {{> shared/csrf-input}}
           <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label for="profile-full-name" class="mb-1 block font-['Geist_Mono'] text-[10px] font-semibold uppercase tracking-wider text-slate-600">
@@ -480,6 +489,7 @@
             method="POST"
             class="space-y-4"
           >
+            {{> shared/csrf-input}}
             <div>
               <label for="current_password" class="mb-1 block font-['Geist_Mono'] text-[10px] font-semibold uppercase tracking-wider text-slate-600">
                 Contraseña Actual *
@@ -653,6 +663,7 @@
               action="{{#if isPrivatePath}}/private/profile/sessions/revoke-others{{else}}/profile/sessions/revoke-others{{/if}}"
               method="POST"
             >
+              {{> shared/csrf-input}}
               <button
                 type="submit"
                 class="inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 transition-colors cursor-pointer"
@@ -748,6 +759,7 @@
           </div>
 
           <form action="/auth/inifap-upgrade" method="POST" class="flex flex-col sm:flex-row gap-2.5 pt-1">
+            {{> shared/csrf-input}}
             <input
               type="text"
               name="secret_code"

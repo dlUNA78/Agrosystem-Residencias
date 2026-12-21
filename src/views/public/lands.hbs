@@ -418,6 +418,7 @@
       </div>
 
       <form action="/private/lands/bulletins" method="POST" class="p-6 space-y-4 overflow-y-auto">
+        {{> shared/csrf-input}}
         <input type="hidden" name="redirect_to" value="public" />
 
         <div>
