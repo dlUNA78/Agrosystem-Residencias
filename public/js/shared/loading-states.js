@@ -55,8 +55,10 @@
       btn.dataset.originalHtml = btn.innerHTML;
       btn.disabled = true;
       btn.classList.add('opacity-80', 'cursor-wait');
-      const label = getLoadingLabel(btn);
-      btn.innerHTML = `${SPINNER_SVG}<span>${label}</span>`;
+      const labelEl = document.createElement('span');
+      labelEl.textContent = getLoadingLabel(btn);
+      btn.innerHTML = SPINNER_SVG;
+      btn.appendChild(labelEl);
     } else if (btn.dataset.isLoadingActive === 'true') {
       btn.dataset.isLoadingActive = 'false';
       btn.disabled = false;

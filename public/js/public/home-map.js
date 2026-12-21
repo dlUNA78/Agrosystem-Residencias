@@ -124,6 +124,133 @@ function escapeHtml(str) {
     .replace(/'/g, '&#039;');
 }
 
+const DEFAULT_BADGE_CLASS = 'bg-secondary text-foreground border-border';
+const MATERIAL_ICON_PATTERN = /^[a-z0-9_]{1,40}$/;
+const SAFE_BADGE_CLASS_PATTERN = /^[a-zA-Z0-9_\s:/[\]#.%-]+$/;
+
+function hasAsciiControlChars(value) {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 31 || code === 127) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function sanitizeRelativeSuggestionPath(trimmed) {
+  if (trimmed.startsWith('//') || trimmed.startsWith('/\\')) {
+    return '#';
+  }
+  try {
+    const parsed = new URL(trimmed, 'https://agrosystem.local');
+    if (parsed.origin !== 'https://agrosystem.local') {
+      return '#';
+    }
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch (_err) {
+    return '#';
+  }
+}
+
+function sanitizeAbsoluteSuggestionUrl(trimmed) {
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return '#';
+    }
+    return parsed.href;
+  } catch (_err) {
+    return '#';
+  }
+}
+
+function sanitizeSuggestionUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || hasAsciiControlChars(rawUrl)) {
+    return '#';
+  }
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return '#';
+  }
+  if (trimmed.startsWith('/')) {
+    return sanitizeRelativeSuggestionPath(trimmed);
+  }
+  return sanitizeAbsoluteSuggestionUrl(trimmed);
+}
+
+function sanitizeMaterialIcon(rawIcon) {
+  const clean = typeof rawIcon === 'string' ? rawIcon.trim() : '';
+  return MATERIAL_ICON_PATTERN.test(clean) ? clean : 'search';
+}
+
+function sanitizeBadgeClass(rawClass) {
+  if (typeof rawClass !== 'string' || hasAsciiControlChars(rawClass)) {
+    return DEFAULT_BADGE_CLASS;
+  }
+  const trimmed = rawClass.trim();
+  if (!trimmed || !SAFE_BADGE_CLASS_PATTERN.test(trimmed)) {
+    return DEFAULT_BADGE_CLASS;
+  }
+  return trimmed;
+}
+
+function buildSuggestionTextBlock(item) {
+  const textWrapper = document.createElement('div');
+  textWrapper.className = 'min-w-0 truncate';
+
+  const titleEl = document.createElement('p');
+  titleEl.className =
+    'font-bold text-xs text-foreground group-hover:text-[#1b4332] truncate';
+  titleEl.textContent = String(item?.title ?? '');
+  textWrapper.appendChild(titleEl);
+
+  if (item?.subtitle) {
+    const subtitleEl = document.createElement('p');
+    subtitleEl.className =
+      'text-[11px] font-mono italic text-muted-foreground truncate';
+    subtitleEl.textContent = String(item.subtitle);
+    textWrapper.appendChild(subtitleEl);
+  }
+
+  return textWrapper;
+}
+
+function buildSuggestionLinkElement(item, index) {
+  const link = document.createElement('a');
+  link.setAttribute('href', sanitizeSuggestionUrl(item?.url));
+  link.className =
+    'autocomplete-item flex items-center justify-between gap-3 px-3.5 py-2.5 hover:bg-secondary/70 transition-colors text-foreground group text-left';
+  link.setAttribute('role', 'option');
+  link.setAttribute('tabindex', '-1');
+  link.setAttribute('data-index', String(index));
+
+  const leftGroup = document.createElement('div');
+  leftGroup.className = 'flex items-center gap-2.5 min-w-0';
+
+  const iconBox = document.createElement('div');
+  iconBox.className =
+    'w-8 h-8 rounded-md bg-secondary text-[#1b4332] flex items-center justify-center shrink-0 border border-border group-hover:bg-[#1b4332] group-hover:text-white transition-colors';
+
+  const iconEl = document.createElement('span');
+  iconEl.className = 'material-symbols-outlined text-base';
+  iconEl.textContent = sanitizeMaterialIcon(item?.icon);
+  iconBox.appendChild(iconEl);
+
+  leftGroup.appendChild(iconBox);
+  leftGroup.appendChild(buildSuggestionTextBlock(item));
+  link.appendChild(leftGroup);
+
+  if (item?.badge) {
+    const badgeEl = document.createElement('span');
+    badgeEl.className = `inline-block px-2 py-0.5 text-[9px] font-mono font-bold uppercase rounded border shrink-0 ${sanitizeBadgeClass(item.badgeClass)}`;
+    badgeEl.textContent = String(item.badge);
+    link.appendChild(badgeEl);
+  }
+
+  return link;
+}
+
 function initHeroAutocomplete(searchForm, searchInput, clearBtn) {
   const dropdown = document.getElementById('hero-autocomplete-dropdown');
   const dropdownList = document.getElementById('hero-autocomplete-list');
@@ -192,36 +319,10 @@ function initHeroAutocomplete(searchForm, searchInput, clearBtn) {
       seeAllText.textContent = `Ver todas las coincidencias para "${query}"...`;
     }
 
-    dropdownList.innerHTML = items
-      .map(
-        (item, index) => `
-      <a
-        href="${item.url}"
-        class="autocomplete-item flex items-center justify-between gap-3 px-3.5 py-2.5 hover:bg-secondary/70 transition-colors text-foreground group text-left"
-        role="option"
-        tabindex="-1"
-        data-index="${index}"
-      >
-        <div class="flex items-center gap-2.5 min-w-0">
-          <div class="w-8 h-8 rounded-md bg-secondary text-[#1b4332] flex items-center justify-center shrink-0 border border-border group-hover:bg-[#1b4332] group-hover:text-white transition-colors">
-            <span class="material-symbols-outlined text-base">${item.icon}</span>
-          </div>
-          <div class="min-w-0 truncate">
-            <p class="font-bold text-xs text-foreground group-hover:text-[#1b4332] truncate">${escapeHtml(item.title)}</p>
-            ${item.subtitle ? `<p class="text-[11px] font-mono italic text-muted-foreground truncate">${escapeHtml(item.subtitle)}</p>` : ''}
-          </div>
-        </div>
-        ${
-          item.badge
-            ? `<span class="inline-block px-2 py-0.5 text-[9px] font-mono font-bold uppercase rounded border shrink-0 ${item.badgeClass || 'bg-secondary text-foreground border-border'}">
-                ${escapeHtml(item.badge)}
-              </span>`
-            : ''
-        }
-      </a>
-    `,
-      )
-      .join('');
+    const nodes = items.map((item, index) =>
+      buildSuggestionLinkElement(item, index),
+    );
+    dropdownList.replaceChildren(...nodes);
 
     showDropdown();
   };
