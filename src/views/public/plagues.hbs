@@ -414,6 +414,7 @@
       </div>
 
       <form action="/suggestions/plagues" method="POST" class="p-6 space-y-4 overflow-y-auto">
+        {{> shared/csrf-input}}
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label for="suggest-plague-name" class="block text-xs font-bold text-foreground mb-1">Nombre común <span class="text-red-600">*</span></label>

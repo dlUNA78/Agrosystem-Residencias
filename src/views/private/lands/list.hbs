@@ -435,6 +435,7 @@
 
               {{#if this.permissions.canArchive}}
                 <form action="/private/lands/archive/{{this.id}}" method="POST" data-land-status-form="archive" data-land-name="{{this.name}}">
+                  {{> shared/csrf-input}}
                   <button
                     type="submit"
                     class="inline-flex items-center justify-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs font-bold text-amber-800 transition-colors hover:bg-amber-100 cursor-pointer"
@@ -448,6 +449,7 @@
 
               {{#if this.permissions.canRestore}}
                 <form action="/private/lands/restore/{{this.id}}" method="POST" data-land-status-form="restore" data-land-name="{{this.name}}">
+                  {{> shared/csrf-input}}
                   <button
                     type="submit"
                     class="inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs font-bold text-emerald-800 transition-colors hover:bg-emerald-100 cursor-pointer"
@@ -461,6 +463,7 @@
 
               {{#if this.permissions.canDelete}}
                 <form action="/private/lands/delete/{{this.id}}" method="POST" data-land-status-form="delete" data-land-name="{{this.name}}">
+                  {{> shared/csrf-input}}
                   <button
                     type="submit"
                     class="inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50/70 px-3 py-2.5 text-xs font-bold text-rose-700 transition-colors hover:bg-rose-100 cursor-pointer"
@@ -549,6 +552,7 @@
                       </a>
                       {{#if this.permissions.canArchive}}
                         <form action="/private/lands/archive/{{this.id}}" method="POST" data-land-status-form="archive" data-land-name="{{this.name}}" class="inline">
+                          {{> shared/csrf-input}}
                           <button type="submit" class="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs font-bold text-amber-800 hover:bg-amber-100 cursor-pointer">
                             Archivar
                           </button>
@@ -556,6 +560,7 @@
                       {{/if}}
                       {{#if this.permissions.canRestore}}
                         <form action="/private/lands/restore/{{this.id}}" method="POST" data-land-status-form="restore" data-land-name="{{this.name}}" class="inline">
+                          {{> shared/csrf-input}}
                           <button type="submit" class="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100 cursor-pointer">
                             Restaurar
                           </button>
@@ -563,6 +568,7 @@
                       {{/if}}
                       {{#if this.permissions.canDelete}}
                         <form action="/private/lands/delete/{{this.id}}" method="POST" data-land-status-form="delete" data-land-name="{{this.name}}" class="inline">
+                          {{> shared/csrf-input}}
                           <button type="submit" class="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-100 cursor-pointer" title="Eliminar definitivamente">
                             Purgar
                           </button>
@@ -671,6 +677,7 @@
       </div>
 
       <form id="form-new-land" action="/private/lands/create" method="POST">
+        {{> shared/csrf-input}}
         <div class="p-6 space-y-5 overflow-y-auto max-h-[75vh]">
           <div id="form-new-land-errors" class="hidden rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-800" role="alert"></div>
 

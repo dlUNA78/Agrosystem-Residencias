@@ -120,6 +120,7 @@
                                 data-confirm-form="cycle-revert"
                                 data-confirm-name="{{this.stage_name}}"
                             >
+                                {{> shared/csrf-input}}
                                 <input type="hidden" name="farm_crop_id" value="{{../id}}" />
                                 <input type="hidden" name="target_stage_order" value="{{this.stage_order}}" />
                                 <button type="submit" class="rounded-md px-2 py-0.5 text-[10px] font-bold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 transition-colors" title="Revertir a esta etapa si el avance en campo fue erróneo">
@@ -135,6 +136,7 @@
                         {{#if this.isInProgress}}
                         {{#if @root.permissions.canEdit}}
                         <form action="/private/lands/{{@root.land.id}}/cycles/advance" method="POST" class="flex items-center gap-2">
+                            {{> shared/csrf-input}}
                             <input type="hidden" name="farm_crop_id" value="{{../id}}" />
                             <input type="hidden" name="stage_order" value="{{this.stage_order}}" />
                             <button type="submit" class="rounded-lg border border-[#1b4332]/40 bg-white px-2.5 py-1 text-xs font-bold text-[#1b4332] hover:bg-[#1b4332] hover:text-white transition-colors shadow-xs">
@@ -160,6 +162,7 @@
                         data-confirm-form="cycle-finish"
                         data-confirm-name="{{this.crop.name}}"
                     >
+                        {{> shared/csrf-input}}
                         <input type="hidden" name="farm_crop_id" value="{{this.id}}" />
                         <button type="submit" class="inline-flex items-center gap-1 text-xs font-bold text-amber-800 hover:text-amber-900 hover:underline">
                             <i data-lucide="check-circle-2" class="h-3.5 w-3.5"></i>
@@ -175,6 +178,7 @@
                         data-confirm-form="cycle-archive"
                         data-confirm-name="{{this.crop.name}}"
                     >
+                        {{> shared/csrf-input}}
                         <input type="hidden" name="farm_crop_id" value="{{this.id}}" />
                         <button type="submit" class="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100 transition-colors shadow-xs">
                             <i data-lucide="archive" class="h-3.5 w-3.5"></i>
@@ -233,6 +237,7 @@
                     </div>
                     {{#if @root.permissions.canEdit}}
                     <form action="/private/lands/{{@root.land.id}}/cycles/restore" method="POST">
+                        {{> shared/csrf-input}}
                         <input type="hidden" name="farm_crop_id" value="{{this.id}}" />
                         <button type="submit" class="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-bold text-slate-700 hover:bg-slate-100 transition-colors shadow-xs" title="Restaurar cultivo">
                             Desarchivar

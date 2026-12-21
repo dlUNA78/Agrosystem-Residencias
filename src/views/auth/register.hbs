@@ -34,6 +34,7 @@
     {{/if}}
 
     <form id="register-form" action="/auth/register" method="POST" class="space-y-4">
+      {{> shared/csrf-input}}
       <!-- Nombre Completo -->
       <div>
         <div class="mb-1.5 flex items-center justify-between">

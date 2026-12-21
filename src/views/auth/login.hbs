@@ -31,6 +31,7 @@
     {{/if}}
 
     <form action="/auth/login" method="POST" class="space-y-4.5">
+      {{> shared/csrf-input}}
       <div>
         <label for="email" class="mb-1.5 block font-['Geist_Mono'] text-[11px] font-semibold text-slate-700 uppercase tracking-wider">
           Correo Institucional o de Productor

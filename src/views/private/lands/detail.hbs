@@ -98,6 +98,7 @@
 
                 {{#if permissions.canArchive}}
                 <form action="/private/lands/archive/{{land.id}}" method="POST" data-confirm-form="land-archive" data-confirm-name="{{land.name}}">
+                    {{> shared/csrf-input}}
                     <button type="submit" class="inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50/60 px-3.5 py-2 text-xs font-bold text-amber-800 transition-colors hover:bg-amber-100">
                         <i data-lucide="archive" class="h-3.5 w-3.5"></i>
                         <span>Archivar</span>
@@ -107,6 +108,7 @@
 
                 {{#if permissions.canRestore}}
                 <form action="/private/lands/restore/{{land.id}}" method="POST" data-confirm-form="land-restore" data-confirm-name="{{land.name}}">
+                    {{> shared/csrf-input}}
                     <button type="submit" class="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2 text-xs font-bold text-emerald-800 transition-colors hover:bg-emerald-100">
                         <i data-lucide="archive-restore" class="h-3.5 w-3.5"></i>
                         <span>Restaurar</span>
@@ -381,6 +383,7 @@
                         data-confirm-form="lot-delete"
                         data-confirm-name="{{this.name}}"
                     >
+                        {{> shared/csrf-input}}
                         <button type="submit" class="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-50 transition-colors">
                             <i data-lucide="trash-2" class="h-3 w-3"></i>
                             <span>Eliminar</span>
@@ -429,6 +432,7 @@
             <button id="btn-close-edit-land" type="button" class="rounded-lg px-3 py-1.5 text-xs font-bold text-slate-500 hover:bg-slate-100 hover:text-slate-900">Cerrar</button>
         </header>
         <form action="/private/lands/update/{{land.id}}" method="POST">
+            {{> shared/csrf-input}}
             <div class="grid max-h-[74vh] gap-4 overflow-y-auto p-6 sm:grid-cols-2">
                 <div class="sm:col-span-2">
                     <label for="edit-land-name" class="mb-1.5 block text-xs font-bold text-slate-700">Nombre del terreno</label>
